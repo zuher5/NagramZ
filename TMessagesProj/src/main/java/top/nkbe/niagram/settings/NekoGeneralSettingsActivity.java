@@ -29,6 +29,7 @@ import org.telegram.messenger.ContactsController;
 import org.telegram.messenger.LocaleController;
 import org.telegram.messenger.MessagesController;
 import org.telegram.messenger.NotificationCenter;
+import org.telegram.messenger.NotificationsController;
 import org.telegram.messenger.NotificationsService;
 import org.telegram.messenger.PushListenerController;
 import org.telegram.messenger.R;
@@ -195,12 +196,14 @@ public class NekoGeneralSettingsActivity extends BaseNekoXSettingsActivity {
             getString(R.string.TabTitleTypeMix)
     }, null));
     private final AbstractConfigCell folderTabsStrokeRow = cellGroup.appendCell(new ConfigCellTextCheck(NyaConfig.INSTANCE.getFolderTabsStroke()));
+    private final AbstractConfigCell hideFolderTabsShadowRow = cellGroup.appendCell(new ConfigCellTextCheck(NyaConfig.INSTANCE.getHideFolderTabsShadow()));
     private final AbstractConfigCell dividerFolder = cellGroup.appendCell(new ConfigCellDivider());
 
     // Dialogs
     private final AbstractConfigCell headerDialogs = cellGroup.appendCell(new ConfigCellHeader(getString(R.string.DialogsSettings)));
     private final AbstractConfigCell sortByUnreadRow = cellGroup.appendCell(new ConfigCellTextCheck(NyaConfig.INSTANCE.getSortByUnread()));
     private final AbstractConfigCell hideDialogsSearchFieldRow = cellGroup.appendCell(new ConfigCellTextCheck(NyaConfig.INSTANCE.getHideDialogsSearchField()));
+    private final AbstractConfigCell moveDialogsSearchToMenuRow = cellGroup.appendCell(new ConfigCellTextCheck(NyaConfig.INSTANCE.getMoveDialogsSearchToMenu()));
     private final AbstractConfigCell disableDialogsFloatingButtonRow = cellGroup.appendCell(new ConfigCellTextCheck(NyaConfig.INSTANCE.getDisableDialogsFloatingButton()));
     private final AbstractConfigCell disableBotOpenButtonRow = cellGroup.appendCell(new ConfigCellTextCheck(NyaConfig.INSTANCE.getDisableBotOpenButton()));
     private final AbstractConfigCell mediaPreviewRow = cellGroup.appendCell(new ConfigCellTextCheck(NyaConfig.mediaPreview));
@@ -415,7 +418,11 @@ public class NekoGeneralSettingsActivity extends BaseNekoXSettingsActivity {
                 tooltip.showWithAction(0, UndoView.ACTION_NEED_RESTART, null, null);
             } else if (key.equals(NyaConfig.INSTANCE.getNotificationIcon().getKey())) {
                 NotificationsService.updateNotification(getParentActivity() != null ? getParentActivity() : ApplicationLoader.applicationContext);
-                tooltip.showWithAction(0, UndoView.ACTION_NEED_RESTART, null, null);
+                for (int a = 0; a < UserConfig.MAX_ACCOUNT_COUNT; a++) {
+                    if (UserConfig.getInstance(a).isClientActivated()) {
+                        NotificationsController.getInstance(a).showNotifications();
+                    }
+                }
             } else if (key.equals(NyaConfig.tabletMode.getKey())) {
                 tooltip.showWithAction(0, UndoView.ACTION_NEED_RESTART, null, null);
             } else if (key.equals(NyaConfig.INSTANCE.getClownAvatarForBlockedUsers().getKey())) {
@@ -511,7 +518,9 @@ public class NekoGeneralSettingsActivity extends BaseNekoXSettingsActivity {
             } else if (key.equals(NyaConfig.INSTANCE.getHideBottomNavigationBar().getKey())) {
                 checkMainTabsRows();
                 parentLayout.rebuildFragments(0);
-            } else if (key.equals(NyaConfig.INSTANCE.getHideDialogsSearchField().getKey())) {
+            } else if (key.equals(NyaConfig.INSTANCE.getHideDialogsSearchField().getKey())
+                    || key.equals(NyaConfig.INSTANCE.getHideFolderTabsShadow().getKey())
+                    || key.equals(NyaConfig.INSTANCE.getMoveDialogsSearchToMenu().getKey())) {
                 parentLayout.rebuildFragments(0);
             } else if (key.equals(NyaConfig.INSTANCE.getEnableQuickSchedule().getKey())) {
                 checkQuickScheduleRows();

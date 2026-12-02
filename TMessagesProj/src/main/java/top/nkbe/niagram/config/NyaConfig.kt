@@ -727,6 +727,7 @@ object NyaConfig {
     @JvmField val useIPv6 = addConfig("IPv6", ConfigItem.configTypeBool, true)
     @JvmField val hidePhone = addConfig("HidePhone", ConfigItem.configTypeBool, true)
     @JvmField val ignoreBlocked = addConfig("IgnoreBlocked", ConfigItem.configTypeBool, false)
+    @JvmField val hideForwardedFromBlocked = addConfig("HideForwardedFromBlocked", ConfigItem.configTypeBool, false)
     @JvmField val tabletMode = addConfig("TabletMode", ConfigItem.configTypeInt, 0)
 
     @JvmField val typeface = addConfig("TypefaceUseDefault", ConfigItem.configTypeBool, false)
@@ -1205,6 +1206,7 @@ object NyaConfig {
             ConfigItem.configTypeBool,
             true
         )
+    @JvmField val autoTranslateChannelMinimize = addConfig("AutoTranslateChannelMinimize", ConfigItem.configTypeBool, false)
     val translatorMode =
         addConfig(
             "TranslatorMode",
@@ -1354,6 +1356,12 @@ object NyaConfig {
     val chatMenuItemLockChat =
         addConfig(
             "ChatMenuItemLockChat",
+            ConfigItem.configTypeBool,
+            true
+        )
+    val chatMenuItemMyRecentMessages =
+        addConfig(
+            "ChatMenuItemMyRecentMessages",
             ConfigItem.configTypeBool,
             true
         )
@@ -1729,6 +1737,22 @@ object NyaConfig {
             ConfigItem.configTypeBool,
             false
         )
+    val hideAttachPermissionBadge =
+        addConfig(
+            "HideAttachPermissionBadge",
+            ConfigItem.configTypeBool,
+            false
+        )
+    val chatAttachShowDocument = addConfig("ChatAttachShowDocument", ConfigItem.configTypeBool, true)
+    val chatAttachShowMoney = addConfig("ChatAttachShowMoney", ConfigItem.configTypeBool, true)
+    val chatAttachShowLocation = addConfig("ChatAttachShowLocation", ConfigItem.configTypeBool, true)
+    val chatAttachShowRich = addConfig("ChatAttachShowRich", ConfigItem.configTypeBool, true)
+    val chatAttachShowPoll = addConfig("ChatAttachShowPoll", ConfigItem.configTypeBool, true)
+    val chatAttachShowContact = addConfig("ChatAttachShowContact", ConfigItem.configTypeBool, true)
+    val chatAttachShowMusic = addConfig("ChatAttachShowMusic", ConfigItem.configTypeBool, true)
+    val chatAttachShowTodo = addConfig("ChatAttachShowTodo", ConfigItem.configTypeBool, true)
+    val chatAttachShowQuickReplies = addConfig("ChatAttachShowQuickReplies", ConfigItem.configTypeBool, true)
+    val chatAttachShowBots = addConfig("ChatAttachShowBots", ConfigItem.configTypeBool, true)
     val defaultHidePinnedMessage =
         addConfig(
             "DefaultHidePinnedMessage",
@@ -1941,6 +1965,12 @@ object NyaConfig {
             ConfigItem.configTypeBool,
             true
         )
+    val hideFolderTabsShadow =
+        addConfig(
+            "HideFolderTabsShadow",
+            ConfigItem.configTypeBool,
+            false
+        )
     val liquidGlassAngle =
         addConfig(
             "LiquidGlassAngle",
@@ -1962,6 +1992,12 @@ object NyaConfig {
     val hideDialogsSearchField =
         addConfig(
             "HideDialogsSearchField",
+            ConfigItem.configTypeBool,
+            false
+        )
+    val moveDialogsSearchToMenu =
+        addConfig(
+            "MoveDialogsSearchToMenu",
             ConfigItem.configTypeBool,
             false
         )

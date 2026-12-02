@@ -218,9 +218,11 @@ public class MessageHelper extends BaseController {
         NativeByteBuffer data = null;
         try {
             boolean ignoreBlocked = NyaConfig.ignoreBlocked.Bool();
+            boolean hideForwardedBlocked = NyaConfig.hideForwardedFromBlocked.Bool();
+            boolean checkBlocked = ignoreBlocked || hideForwardedBlocked;
             long currentUserId = UserConfig.getInstance(currentAccount).clientUserId;
-            HashMap<Long, HashMap<Long, TLRPC.Message>> replyMessageCache = ignoreBlocked ? new HashMap<>() : null;
-            String query = ignoreBlocked
+            HashMap<Long, HashMap<Long, TLRPC.Message>> replyMessageCache = checkBlocked ? new HashMap<>() : null;
+            String query = checkBlocked
                 ? String.format(Locale.US, "SELECT data,send_state,mid,date,replydata FROM messages_v2 WHERE uid = %d ORDER BY date DESC LIMIT %d,%d", dialogId, 0, 20)
                 : String.format(Locale.US, "SELECT data,send_state,mid,date FROM messages_v2 WHERE uid = %d ORDER BY date DESC LIMIT %d,%d", dialogId, 0, 20);
             cursor = getMessagesStorage().getDatabase().queryFinalized(query);
@@ -243,10 +245,15 @@ public class MessageHelper extends BaseController {
                 data.reuse();
                 data = null;
 
-                if (ignoreBlocked) {
-                    long fromId = MessageObject.getFromChatId(message);
-                    if (isBlockedUser(fromId) || AyuFilter.isBlockedChannel(fromId)) {
+                if (checkBlocked) {
+                    if (hideForwardedBlocked && AyuFilter.isForwardedFromBlocked(currentAccount, message)) {
                         continue;
+                    }
+                    if (ignoreBlocked) {
+                        long fromId = MessageObject.getFromChatId(message);
+                        if (isBlockedUser(fromId) || AyuFilter.isBlockedChannel(fromId)) {
+                            continue;
+                        }
                     }
                     if (message.reply_to != null && message.reply_to.reply_to_msg_id != 0) {
                         if (!cursor.isNull(4)) {
@@ -274,9 +281,14 @@ public class MessageHelper extends BaseController {
                             }
                         }
                         if (message.replyMessage != null) {
-                            fromId = MessageObject.getFromChatId(message.replyMessage);
-                            if (isBlockedUser(fromId) || AyuFilter.isBlockedChannel(fromId)) {
+                            if (hideForwardedBlocked && AyuFilter.isForwardedFromBlocked(currentAccount, message.replyMessage)) {
                                 continue;
+                            }
+                            if (ignoreBlocked) {
+                                long fromId = MessageObject.getFromChatId(message.replyMessage);
+                                if (isBlockedUser(fromId) || AyuFilter.isBlockedChannel(fromId)) {
+                                    continue;
+                                }
                             }
                         }
                     }
@@ -366,18 +378,53 @@ public class MessageHelper extends BaseController {
         return messages;
     }
 
-    public void saveStickerToGallery(Context context, MessageObject messageObject, Utilities.Callback<Uri> callback) {
-        if (messageObject.isAnimatedSticker()) return;
-        // Animated Sticker is not supported.
+    private String resolveStickerPath(MessageObject messageObject, TLRPC.Document document) {
+        if (messageObject != null) {
+            String path = getPathToMessage(messageObject, currentAccount);
+            if (!TextUtils.isEmpty(path) && new File(path).exists()) {
+                return path;
+            }
+            if (document == null) {
+                document = messageObject.getDocument();
+            }
+        }
+        if (document != null) {
+            FileLoader fileLoader = FileLoader.getInstance(currentAccount);
+            File cachedFile = fileLoader.getPathToAttach(document, true);
+            if (cachedFile != null && cachedFile.exists()) {
+                return cachedFile.getAbsolutePath();
+            }
+            File docFile = fileLoader.getPathToAttach(document, false);
+            if (docFile != null && docFile.exists()) {
+                return docFile.getAbsolutePath();
+            }
+            if (!TextUtils.isEmpty(document.localPath)) {
+                File localFile = new File(document.localPath);
+                if (localFile.exists()) {
+                    return localFile.getAbsolutePath();
+                }
+            }
+        }
+        return null;
+    }
 
-        String path = getPathToMessage(messageObject, currentAccount);
+    public void saveStickerToGallery(Context context, MessageObject messageObject, Utilities.Callback<Uri> callback) {
+        if (messageObject == null || messageObject.isAnimatedSticker()) {
+            return;
+        }
+        TLRPC.Document document = messageObject.getDocument();
+        String path = resolveStickerPath(messageObject, document);
         if (!TextUtils.isEmpty(path)) {
-            saveStickerToGallery(context, path, messageObject.isVideoSticker(), null, callback);
+            String mimeType = document != null ? document.mime_type : null;
+            saveStickerToGallery(context, path, messageObject.isVideoSticker(), mimeType, callback);
         }
     }
 
     public void saveStickerToGallery(Context context, TLRPC.Document document, Utilities.Callback<Uri> callback) {
-        String path = FileLoader.getInstance(currentAccount).getPathToAttach(document, true).toString();
+        if (document == null || MessageObject.isAnimatedStickerDocument(document, true)) {
+            return;
+        }
+        String path = resolveStickerPath(null, document);
         if (!TextUtils.isEmpty(path)) {
             saveStickerToGallery(context, path, MessageObject.isVideoSticker(document), document.mime_type, callback);
         }
@@ -391,21 +438,27 @@ public class MessageHelper extends BaseController {
         if (!f.exists()) {
             return;
         }
+        if (videoSticker) {
+            AndroidUtilities.runOnUIThread(() -> MediaController.saveFile(path, context, 1, null, mimeType, callback));
+            return;
+        }
         Utilities.globalQueue.postRunnable(() -> {
             try {
-                if (videoSticker) {
-                    MediaController.saveFile(path, context, 1, null, mimeType, callback);
-                } else {
-                    Bitmap image = BitmapFactory.decodeFile(path);
-                    if (image != null) {
-                        File file = new File(path.endsWith(".webp") ? path.replace(".webp", ".png") : path + ".png");
-                        try (FileOutputStream stream = new FileOutputStream(file)) {
-                            image.compress(Bitmap.CompressFormat.PNG, 100, stream);
-                        } finally {
-                            image.recycle();
-                        }
-                        MediaController.saveFile(file.toString(), context, 0, null, null, callback);
+                Bitmap image = BitmapFactory.decodeFile(path);
+                if (image != null) {
+                    File cacheDir = context.getCacheDir();
+                    File file = new File(cacheDir != null ? cacheDir : f.getParentFile(), "sticker_" + System.currentTimeMillis() + ".png");
+                    try (FileOutputStream stream = new FileOutputStream(file)) {
+                        image.compress(Bitmap.CompressFormat.PNG, 100, stream);
+                    } finally {
+                        image.recycle();
                     }
+                    AndroidUtilities.runOnUIThread(() -> MediaController.saveFile(file.getAbsolutePath(), context, 0, null, "image/png", uri -> {
+                        Utilities.globalQueue.postRunnable(file::delete);
+                        if (callback != null) {
+                            callback.run(uri);
+                        }
+                    }));
                 }
             } catch (Exception e) {
                 FileLog.e(e);
@@ -414,12 +467,11 @@ public class MessageHelper extends BaseController {
     }
 
     public void addStickerToClipboard(TLRPC.Document document, Runnable callback) {
-        String path = FileLoader.getInstance(currentAccount).getPathToAttach(document, true).toString();
-
-        if (TextUtils.isEmpty(path)) {
+        if (document == null || MessageObject.isVideoSticker(document) || MessageObject.isAnimatedStickerDocument(document, true)) {
             return;
         }
-        if (MessageObject.isVideoSticker(document)) {
+        String path = resolveStickerPath(null, document);
+        if (TextUtils.isEmpty(path)) {
             return;
         }
         File file = new File(path);
@@ -1076,7 +1128,9 @@ public class MessageHelper extends BaseController {
             return false;
         }
         long fromId = message.getFromChatId();
-        boolean blocked = isBlockedUser(fromId) || AyuFilter.isBlockedChannel(fromId);
+        boolean blocked = isBlockedUser(fromId) || AyuFilter.isBlockedChannel(fromId)
+                || AyuFilter.isForwardedFromBlocked(currentAccount, message)
+                || (message.replyMessageObject != null && AyuFilter.isForwardedFromBlocked(currentAccount, message.replyMessageObject));
         return blocked || AyuFilter.isFiltered(message, null);
     }
 

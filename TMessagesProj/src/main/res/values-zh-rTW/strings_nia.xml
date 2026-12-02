@@ -253,6 +253,8 @@
     <string name="MessageSavingSaveMediaInPublicGroups">… 公開群組</string>
     <string name="MessageSavingSaveMediaInPrivateGroups">… 私人群組</string>
     <string name="TelegramUIAutoTranslate">翻譯整個聊天</string>
+    <string name="AutoTranslateChannelMinimize">自動翻譯頻道並最小化</string>
+    <string name="AutoTranslateChannelMinimizeDesc">開啟外語頻道時自動啟用「翻譯整個聊天」並最小化頂部翻譯列。</string>
     <string name="ShowCocoonAttribution">顯示 Cocoon 資訊</string>
     <string name="ShowCocoonAttributionDescription">在翻譯選單中顯示 Cocoon AI 的來源標示橫幅。</string>
     <string name="Translated">已翻譯</string>
@@ -291,6 +293,7 @@
     <string name="MenuAndButtons">選單與按鈕</string>
     <string name="SettingsNax">設定</string>
     <string name="AccountSettingsNax">帳號設定</string>
+    <string name="SettingsManagement">設定管理</string>
     <string name="HideReactions">隱藏表情回應</string>
     <string name="DoubleTapIncoming">收到的訊息</string>
     <string name="DoubleTapOutgoing">傳送的訊息</string>
@@ -524,6 +527,7 @@
     <string name="StickerCopied">貼圖已複製到剪貼簿</string>
     <string name="StrokeOnViews">眩光效果</string>
     <string name="FolderTabsStroke">資料夾分頁醒目描邊</string>
+    <string name="HideFolderTabsShadow">隱藏資料夾分頁陰影</string>
     <string name="HideBottomNavigationBar">隱藏底部導覽列</string>
     <string name="TranslatorMode">附加原文</string>
     <string name="TranslatorWithOriginalTextOff">關閉</string>
@@ -535,6 +539,7 @@
     <string name="TabletModeOff">關閉</string>
     <string name="TabletModeLandscape">僅橫向</string>
     <string name="HideDialogsSearchField">隱藏搜尋欄</string>
+    <string name="MoveDialogsSearchToMenu">將搜尋按鈕移至選單</string>
     <string name="DeepLTranslateKey">DeepL API 金鑰</string>
     <string name="DeepLTranslateKeyNotice">設定 DeepL API 金鑰，留空則使用內建金鑰。</string>
     <string name="DefaultScheduleDelay">預設延遲</string>
@@ -563,6 +568,9 @@
     <string name="DisableAiEditor">停用 AI 編輯器</string>
     <string name="DisableRichEditor">停用富文本編輯器</string>
     <string name="DisableAttachCamera">在相簿選擇器中停用相機</string>
+    <string name="ChatAttachMenu">附件列選單</string>
+    <string name="AttachBots">機器人與小程式</string>
+    <string name="HideAttachPermissionBadge">隱藏附件列權限警告紅點</string>
     <string name="DefaultHidePinnedMessage">預設隱藏置頂訊息</string>
     <string name="HideGroupSubscribers">隱藏頻道與群組成員數</string>
     <string name="ForceForward">強制轉傳</string>
@@ -632,6 +640,7 @@
     <string name="ChatLocked">聊天已鎖定</string>
     <string name="ChatLockedDescription">驗證身分以開啟此聊天。</string>
     <string name="ChatLockedMessage">聊天已鎖定</string>
+    <string name="MyRecentMessages">我最近傳送的訊息</string>
 
     <!-- Bottom Style -->
     <string name="ChatActivityNavbarTransparent">聊天頁面底部導覽列全透明</string>
@@ -651,6 +660,7 @@
     <string name="DeleteAllFromSelfAdmin">使用管理員權限</string>
     <string name="DeleteAllFromSelfDone">您的所有訊息皆已刪除</string>
     <string name="IgnoreBlocked">隱藏被封鎖使用者的訊息</string>
+    <string name="HideForwardedFromBlocked">隱藏來自已封鎖來源的轉發</string>
     <string name="Connection">連線</string>
     <string name="NameOrder">姓名順序</string>
     <string name="FirstLast">名 姓</string>
@@ -793,6 +803,7 @@
     <string name="RecentChats">最近聊天</string>
     <string name="ClearRecentChats">清除最近聊天</string>
     <string name="ClearRecentChatAlert">要清除最近聊天嗎？</string>
+    <string name="RecentCategoryUsers">私訊</string>
     <string name="CloudConfig">雲端設定</string>
     <string name="CloudConfigDesc">儲存 Neo 設定至 Telegram 雲端。</string>
     <string name="CloudConfigSyncDate">最後同步：%1$s，雲端：%2$s</string>
@@ -922,4 +933,5 @@
     <string name="HideBotInfoNotice">在機器人對話中隱藏 "這個機器人能做什麼？" 提示卡片。</string>
     <string name="HideBotInfoMedia">隱藏機器人介紹中的媒體</string>
     <string name="HideBotInfoMediaNotice">僅隱藏機器人介紹卡片中的圖片或影片，保留文字描述。</string>
+    <string name="NekoAboutTagline">簡約 · 開源 · 注重隱私</string>
 </resources>
