@@ -136,7 +136,10 @@ public class NekoPasscodeSettingsActivity extends BaseNekoSettingsActivity {
                                 }
                             }).create();
                     showDialog(alertDialog);
-                    ((TextView) alertDialog.getButton(Dialog.BUTTON_POSITIVE)).setTextColor(Theme.getColor(Theme.key_dialogTextRed));
+                    TextView button = (TextView) alertDialog.getButton(Dialog.BUTTON_POSITIVE);
+                    if (button != null) {
+                        button.setTextColor(Theme.getColor(Theme.key_dialogTextRed));
+                    }
                 });
                 removePasscode.setBackground(Theme.getSelectorDrawable(false));
                 linearLayout.addView(removePasscode, LayoutHelper.createLinear(LayoutHelper.MATCH_PARENT, LayoutHelper.WRAP_CONTENT));
@@ -155,13 +158,22 @@ public class NekoPasscodeSettingsActivity extends BaseNekoSettingsActivity {
                     .setMessage(getString(R.string.PasscodePanicCodeRemoveConfirmMessage))
                     .setNegativeButton(getString(R.string.Cancel), null)
                     .setPositiveButton(getString(R.string.DisablePasscodeTurnOff), (dialog, which) -> {
+                        int removedRow = removePanicCodeRow;
+                        int panicRow = setPanicCodeRow;
                         PasscodeHelper.removePasscodeForAccount(Integer.MAX_VALUE);
-                        listAdapter.notifyItemChanged(setPanicCodeRow);
-                        listAdapter.notifyItemRemoved(removePanicCodeRow);
                         updateRows();
+                        if (removedRow != -1) {
+                            listAdapter.notifyItemRemoved(removedRow);
+                        }
+                        if (panicRow != -1) {
+                            listAdapter.notifyItemChanged(panicRow);
+                        }
                     }).create();
             showDialog(alertDialog);
-            ((TextView) alertDialog.getButton(Dialog.BUTTON_POSITIVE)).setTextColor(Theme.getColor(Theme.key_dialogTextRed));
+            TextView button = (TextView) alertDialog.getButton(Dialog.BUTTON_POSITIVE);
+            if (button != null) {
+                button.setTextColor(Theme.getColor(Theme.key_dialogTextRed));
+            }
         } else if (position == showInSettingsRow) {
             PasscodeHelper.setHideSettings(!PasscodeHelper.isSettingsHidden());
             if (view instanceof TextCheckCell) {
@@ -201,34 +213,44 @@ public class NekoPasscodeSettingsActivity extends BaseNekoSettingsActivity {
     }
 
     @Override
-    protected void updateRows() {
+    public int getBaseGuid() {
+        return 16000;
+    }
+
+    @Override
+    public int getDrawable() {
+        return R.drawable.msg_secret;
+    }
+
+    @Override
+    public void updateRows() {
         super.updateRows();
 
-        showInSettingsRow = rowCount++;
-        showInSettings2Row = rowCount++;
+        showInSettingsRow = addRow("PasscodeShowInSettings");
+        showInSettings2Row = addRow();
 
-        accountsStartRow = rowCount++;
+        accountsStartRow = addRow();
         rowCount += accounts.size();
-        accountsEndRow = rowCount++;
+        accountsEndRow = addRow();
 
-        setPanicCodeRow = rowCount++;
+        setPanicCodeRow = addRow("PasscodePanicCodeSet");
         if (!PasscodeHelper.hasPanicCode()) {
             removePanicCodeRow = -1;
         } else {
-            removePanicCodeRow = rowCount++;
+            removePanicCodeRow = addRow("PasscodePanicCodeRemove");
         }
-        panicCode2Row = rowCount++;
+        panicCode2Row = addRow();
 
         if (BuildConfig.DEBUG) {
-            clearPasscodesRow = rowCount++;
-            clearPasscodes2Row = rowCount++;
+            clearPasscodesRow = addRow();
+            clearPasscodes2Row = addRow();
         } else {
             clearPasscodesRow = -1;
             clearPasscodes2Row = -1;
         }
 
-        showNotificationContentWhenLockedRow = rowCount++;
-        showNotificationContentWhenLocked2Row = rowCount++;
+        showNotificationContentWhenLockedRow = addRow("PasscodeShowMessagePreviewWhenLocked");
+        showNotificationContentWhenLocked2Row = addRow();
     }
 
     private class ListAdapter extends BaseListAdapter {
@@ -291,9 +313,11 @@ public class NekoPasscodeSettingsActivity extends BaseNekoSettingsActivity {
                             @Override
                             public void onClick(@NonNull View view) {
                                 android.content.ClipboardManager clipboard = (android.content.ClipboardManager) ApplicationLoader.applicationContext.getSystemService(Context.CLIPBOARD_SERVICE);
-                                android.content.ClipData clip = android.content.ClipData.newPlainText("label", link);
-                                clipboard.setPrimaryClip(clip);
-                                BulletinFactory.of(NekoPasscodeSettingsActivity.this).createCopyLinkBulletin().show();
+                                if (clipboard != null) {
+                                    android.content.ClipData clip = android.content.ClipData.newPlainText("label", link);
+                                    clipboard.setPrimaryClip(clip);
+                                    BulletinFactory.of(NekoPasscodeSettingsActivity.this).createCopyLinkBulletin().show();
+                                }
                             }
                         }, stringBuilder.length() - link.length(), stringBuilder.length(), Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
                         cell.setText(stringBuilder);
