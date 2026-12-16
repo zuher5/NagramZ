@@ -88,6 +88,16 @@ jobs:
             git commit --no-edit -m "chore(sync): merge upstream/dev (keep fork customisations)"
           fi
 
+          # GITHUB_TOKEN tidak punya izin `workflows`, jadi push akan ditolak
+          # kalau merge membawa perubahan di .github/workflows/ (mis. workflow
+          # baru dari upstream). Kunci direktori workflow ke versi fork.
+          git rm -r -q -f --ignore-unmatch .github/workflows
+          git checkout "$LOCAL_DEV" -- .github/workflows
+          if ! git diff --cached --quiet; then
+            git commit --amend --no-edit
+            echo "Kept fork-owned .github/workflows (upstream workflow changes skipped)."
+          fi
+
           NEW_HEAD=$(git rev-parse HEAD)
           echo "Merged head: $NEW_HEAD"
           echo "head_sha=$NEW_HEAD" >> "$GITHUB_OUTPUT"
