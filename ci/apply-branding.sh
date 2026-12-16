@@ -33,30 +33,26 @@ sed -i "s|String gramName = '[^']*'|String gramName = '${BRAND}'|" TMessagesProj
 # 3. Gradle project name.
 sed -i "s|rootProject.name = .*|rootProject.name = \"${BRAND}\"|" settings.gradle
 
-# 4. In-app splash overlay (upstream NiagramSplashScreenView).
-# Upstream draws its own launcher icon (icon_9_launcher) and title ("Niagram")
-# on top of our system splash, so the logo visibly swaps to the upstream icon
-# for ~0.9s on every launch. Patch the upstream-owned file at build time so
-# the repo stays conflict-free during upstream sync.
-SPLASH_VIEW="TMessagesProj/src/main/java/top/nkbe/niagram/ui/components/NiagramSplashScreenView.java"
-if [ -f "$SPLASH_VIEW" ]; then
-    sed -i \
-        -e 's|R\.mipmap\.icon_9_launcher|R.mipmap.ic_launcher_nagram_round|g' \
-        -e 's|R\.mipmap\.ic_launcher\b|R.mipmap.ic_launcher_nagram|g' \
-        -e 's|titleView\.setText("Niagram")|titleView.setText(R.string.AppName)|' \
-        "$SPLASH_VIEW"
-
-    if ! grep -q 'R\.mipmap\.ic_launcher_nagram_round' "$SPLASH_VIEW"; then
-        echo "::error::Splash icon override was not applied to NiagramSplashScreenView" >&2
-        exit 1
-    fi
-    if ! grep -q 'titleView\.setText(R\.string\.AppName)' "$SPLASH_VIEW"; then
-        echo "::error::Splash title branding was not applied to NiagramSplashScreenView" >&2
-        exit 1
-    fi
-else
-    echo "::error::NiagramSplashScreenView.java not found; splash branding cannot be applied" >&2
+# 4. Single splash only: skip the in-app NiagramSplashScreenView overlay.
+# Upstream adds its own splash view on top of the system splash, which draws
+# the upstream icon and "Niagram" title for ~0.9s after our system splash.
+# Disable the overlay so the system/launcher splash (ic_nagram_animated on
+# Android 12+, splash_background_light/dark below that) goes straight to the
+# main UI. Patched at build time so the repo stays conflict-free on sync.
+LAUNCH_ACTIVITY="TMessagesProj/src/main/java/org/telegram/ui/LaunchActivity.java"
+if [ ! -f "$LAUNCH_ACTIVITY" ]; then
+    echo "::error::LaunchActivity.java not found; cannot disable in-app splash overlay" >&2
     exit 1
 fi
 
-echo "Applied ${BRAND} branding to ${label_count} resource files and splash overlay"
+SPLASH_GUARD='if (false && savedInstanceState == null && NyaConfig.enableSplashScreen.Bool()) {'
+if ! grep -qF "$SPLASH_GUARD" "$LAUNCH_ACTIVITY"; then
+    sed -i 's|if (savedInstanceState == null && NyaConfig\.enableSplashScreen\.Bool()) {|if (false \&\& savedInstanceState == null \&\& NyaConfig.enableSplashScreen.Bool()) {|' "$LAUNCH_ACTIVITY"
+fi
+
+if ! grep -qF "$SPLASH_GUARD" "$LAUNCH_ACTIVITY"; then
+    echo "::error::In-app splash overlay guard was not applied to LaunchActivity" >&2
+    exit 1
+fi
+
+echo "Applied ${BRAND} branding to ${label_count} resource files; in-app splash overlay disabled"
