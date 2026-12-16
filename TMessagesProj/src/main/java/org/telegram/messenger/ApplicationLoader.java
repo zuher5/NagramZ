@@ -8,6 +8,7 @@
 
 package org.telegram.messenger;
 
+import org.telegram.messenger.simbinding.SimBindController;
 import android.annotation.SuppressLint;
 import android.app.Activity;
 import android.app.AlarmManager;
@@ -34,6 +35,7 @@ import android.os.SystemClock;
 import android.telephony.TelephonyManager;
 import android.util.Log;
 import android.view.ViewGroup;
+import android.widget.Toast;
 
 import androidx.annotation.NonNull;
 import androidx.annotation.Nullable;
@@ -62,6 +64,12 @@ import java.util.concurrent.CountDownLatch;
 
 import top.nkbe.niagram.utils.AndroidUtil;
 import top.nkbe.niagram.config.NyaConfig;
+import top.nkbe.niagram.filters.AyuFilter;
+import top.nkbe.niagram.helpers.NetworkConnectivityHelper;
+import top.nkbe.niagram.helpers.PushKeepAliveHelper;
+import top.nkbe.niagram.helpers.remote.ApkDownloader;
+import top.nkbe.niagram.helpers.remote.SilentApkInstaller;
+import top.nkbe.niagram.utils.DnsFactory;
 import top.nkbe.niagram.utils.ProxyUtil;
 import com.google.firebase.analytics.FirebaseAnalytics;
 import com.google.firebase.crashlytics.FirebaseCrashlytics;
@@ -73,6 +81,10 @@ public class ApplicationLoader extends Application {
     public static ApplicationLoader applicationLoaderInstance;
 
     private static PendingIntent pendingIntent;
+    private static volatile long lastNetworkCallbackElapsed = -1L;
+    private static volatile boolean lastNetworkCallbackOnline = false;
+    private static volatile int lastNetworkCallbackType = -1;
+    private static volatile long lastNetworkCallbackHandle = 0L;
 
     @SuppressLint("StaticFieldLeak")
     public static volatile Context applicationContext;
@@ -240,6 +252,7 @@ public class ApplicationLoader extends Application {
                     }
 
                     boolean isSlow = isConnectionSlow();
+                    DnsFactory.invalidateIpStrategy();
                     for (int a = 0; a < UserConfig.MAX_ACCOUNT_COUNT; a++) {
                         ConnectionsManager.getInstance(a).checkConnection();
                         FileLoader.getInstance(a).onNetworkChanged(isSlow);
@@ -248,6 +261,7 @@ public class ApplicationLoader extends Application {
             };
             IntentFilter filter = new IntentFilter(ConnectivityManager.CONNECTIVITY_ACTION);
             ApplicationLoader.applicationContext.registerReceiver(networkStateReceiver, filter);
+            ensureCurrentNetworkGet(true);
         } catch (Exception e) {
             e.printStackTrace();
         }
@@ -295,6 +309,7 @@ public class ApplicationLoader extends Application {
             if (user != null) {
                 MessagesController.getInstance(a).putUser(user, true);
                 SendMessagesHelper.getInstance(a).checkUnsentMessages();
+                FeedReports.resume(a);
             }
         }
 
@@ -316,10 +331,10 @@ public class ApplicationLoader extends Application {
         } catch (Throwable e) {
             FileLog.e(e);
         }
-        // HTML widgets: the isolated engine's process up front, after the app's own start, so that a widget's first
-        // frame does not wait for it.
-        AndroidUtilities.runOnUIThread(() -> Utilities.globalQueue.postRunnable(
-                () -> org.telegram.utils.twidget.WidgetSandboxSession.prewarmEngine(applicationContext)), 3000);
+        // HTML widgets: isolated engine starts lazily when a widget message is actually encountered.
+        AndroidUtilities.runOnUIThread(() -> Utilities.globalQueue.postRunnable(() -> {
+            org.telegram.ui.Dictation.DictationLid.ensureOnStartup(applicationContext);
+        }), 3000);
     }
 
     public ApplicationLoader() {
@@ -390,6 +405,16 @@ public class ApplicationLoader extends Application {
                 super.onActivityStarted(activity);
                 if (wasInBackground) {
                     ensureCurrentNetworkGet(true);
+                    SimBindController.onAppForeground();
+                }
+            }
+
+            @Override
+            public void onActivityStopped(Activity activity) {
+                final boolean wasInBackground = isBackground();
+                super.onActivityStopped(activity);
+                if (!wasInBackground && isBackground()) {
+                    SimBindController.onAppBackground();
                 }
             }
         };
@@ -417,75 +442,198 @@ public class ApplicationLoader extends Application {
         NotificationCenter.sanitize();
     });
 
-    // Local Push Service, TFoss implementation
-    public static void startPushService() {
-        Utilities.stageQueue.postRunnable(ApplicationLoader::startPushServiceInternal);
+    public static boolean isKeepAliveServiceEnabledForAccount(int account) {
+        SharedPreferences prefs = MessagesController.getNotificationsSettings(account);
+        Boolean accountValue = prefs.contains("pushService") ? prefs.getBoolean("pushService", true) : null;
+        Boolean globalValue = null;
+        if (account != 0) {
+            SharedPreferences globalPrefs = MessagesController.getGlobalNotificationsSettings();
+            if (globalPrefs.contains("pushService")) {
+                globalValue = globalPrefs.getBoolean("pushService", true);
+            }
+        }
+        boolean serverDefault = MessagesController.getMainSettings(account).getBoolean("keepAliveService", false);
+        return PushKeepAliveHelper.resolveBooleanSetting(accountValue, globalValue, serverDefault);
     }
 
-    private static void startPushServiceInternal() {
-        if (PushListenerController.getProvider().hasServices()) {
-            AndroidUtilities.runOnUIThread(() -> {
-                try {
-                    applicationContext.stopService(new Intent(applicationContext, NotificationsService.class));
-                } catch (Throwable ignore) {}
-            });
+    public static boolean isPushConnectionEnabledForAccount(int account) {
+        SharedPreferences prefs = MessagesController.getNotificationsSettings(account);
+        Boolean accountValue = prefs.contains("pushConnection") ? prefs.getBoolean("pushConnection", true) : null;
+        Boolean globalValue = null;
+        if (account != 0) {
+            SharedPreferences globalPrefs = MessagesController.getGlobalNotificationsSettings();
+            if (globalPrefs.contains("pushConnection")) {
+                globalValue = globalPrefs.getBoolean("pushConnection", true);
+            }
+        }
+        boolean serverDefault = MessagesController.getMainSettings(account).getBoolean("backgroundConnection", false);
+        return PushKeepAliveHelper.resolveBooleanSetting(accountValue, globalValue, serverDefault);
+    }
+
+    public static boolean shouldRunKeepAliveService() {
+        boolean anyEnabled = false;
+        boolean anyExplicit = false;
+        SharedPreferences globalPrefs = MessagesController.getGlobalNotificationsSettings();
+        for (int a = 0; a < UserConfig.MAX_ACCOUNT_COUNT; a++) {
+            if (a != UserConfig.selectedAccount && !UserConfig.getInstance(a).isClientActivated()) {
+                continue;
+            }
+            SharedPreferences prefs = MessagesController.getNotificationsSettings(a);
+            if (prefs.contains("pushService") || (a != 0 && globalPrefs.contains("pushService"))) {
+                anyExplicit = true;
+            }
+            if (isKeepAliveServiceEnabledForAccount(a)) {
+                anyEnabled = true;
+            }
+        }
+        return PushKeepAliveHelper.shouldRunKeepAliveService(
+            NyaConfig.INSTANCE.getPushServiceType().Int(),
+            anyEnabled,
+            anyExplicit
+        );
+    }
+
+    public static boolean isAnyPushConnectionEnabled() {
+        for (int a = 0; a < UserConfig.MAX_ACCOUNT_COUNT; a++) {
+            if (a != UserConfig.selectedAccount && !UserConfig.getInstance(a).isClientActivated()) {
+                continue;
+            }
+            if (isPushConnectionEnabledForAccount(a)) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    public static void wakeUpPushConnections() {
+        if (applicationContext == null) {
             return;
         }
-        SharedPreferences preferences = MessagesController.getNotificationsSettings(UserConfig.selectedAccount);
-        boolean enabled;
-        if (preferences.contains("pushService")) {
-            enabled = preferences.getBoolean("pushService", true);
-        } else {
-            enabled = MessagesController.getMainSettings(UserConfig.selectedAccount).getBoolean("keepAliveService", false);
-            SharedPreferences.Editor editor = preferences.edit();
-            editor.putBoolean("pushService", enabled);
-            editor.putBoolean("pushConnection", enabled);
-            editor.apply();
-            ConnectionsManager.getInstance(UserConfig.selectedAccount).setPushConnectionEnabled(enabled);
-        }
-        if (enabled) {
-            AndroidUtilities.runOnUIThread(() -> {
-                try {
-                    Log.d("TFOSS", "Starting push service...");
-                    if (NyaConfig.INSTANCE.getPushServiceTypeInAppDialog().Bool()) {
-                        applicationContext.startForegroundService(new Intent(applicationContext, NotificationsService.class));
-                    } else {
-                        applicationContext.startService(new Intent(applicationContext, NotificationsService.class));
-                    }
-
-                    Log.d("TFOSS", "Trying to start push service every 10 minutes");
-                    // Telegram-FOSS: unconditionally enable push service
-                    AlarmManager am = (AlarmManager) applicationContext.getSystemService(Context.ALARM_SERVICE);
-                    Intent i = new Intent(applicationContext, NotificationsService.class);
-                    pendingIntent = PendingIntent.getBroadcast(applicationContext, 0, i, PendingIntent.FLAG_IMMUTABLE);
-
-                    am.cancel(pendingIntent);
-                    am.setInexactRepeating(AlarmManager.RTC_WAKEUP, System.currentTimeMillis(), 10 * 60 * 1000, pendingIntent);
-                } catch (Throwable e) {
-                    Log.e("TFOSS", "Failed to start push service");
+        for (int a = 0; a < UserConfig.MAX_ACCOUNT_COUNT; a++) {
+            if (a == UserConfig.selectedAccount || UserConfig.getInstance(a).isClientActivated()) {
+                ConnectionsManager manager = ConnectionsManager.getInstance(a);
+                if (manager.isPushConnectionEnabled()) {
+                    manager.checkConnection();
+                    manager.resumeNetworkMaybe();
                 }
-            });
+            }
+        }
+    }
 
-        } else AndroidUtilities.runOnUIThread(() -> {
-            applicationContext.stopService(new Intent(applicationContext, NotificationsService.class));
+    // Local Push Service, TFoss implementation
+    public static void startPushService() {
+        Utilities.stageQueue.postRunnable(() -> syncKeepAliveState(false));
+    }
 
-            PendingIntent pintent = PendingIntent.getService(applicationContext, 0, new Intent(applicationContext, NotificationsService.class), PendingIntent.FLAG_MUTABLE);
-            AlarmManager alarm = (AlarmManager)applicationContext.getSystemService(Context.ALARM_SERVICE);
-            alarm.cancel(pintent);
-            if (pendingIntent != null) {
-                alarm.cancel(pendingIntent);
+    public static void syncKeepAliveState(boolean deferImmediateServiceStart) {
+        if (applicationContext == null) {
+            return;
+        }
+        for (int a = 0; a < UserConfig.MAX_ACCOUNT_COUNT; a++) {
+            if (a == UserConfig.selectedAccount || UserConfig.getInstance(a).isClientActivated()) {
+                ConnectionsManager.getInstance(a).setPushConnectionEnabled(isPushConnectionEnabledForAccount(a));
+            }
+        }
+
+        final boolean keepAliveEnabled = shouldRunKeepAliveService();
+        final boolean scheduleAlarm = PushKeepAliveHelper.shouldScheduleKeepAliveAlarm(keepAliveEnabled, isAnyPushConnectionEnabled());
+        final long delayMs = deferImmediateServiceStart ? PushKeepAliveHelper.RESTART_BACKOFF_MS : PushKeepAliveHelper.KEEP_ALIVE_INTERVAL_MS;
+
+        AndroidUtilities.runOnUIThread(() -> {
+            updateKeepAliveAlarmLocked(scheduleAlarm, delayMs);
+            if (keepAliveEnabled && !deferImmediateServiceStart) {
+                boolean useForeground = PushKeepAliveHelper.shouldUseForegroundService(
+                    SDK_INT,
+                    NyaConfig.INSTANCE.getPushServiceType().Int(),
+                    NyaConfig.INSTANCE.getPushServiceTypeInAppDialog().Bool(),
+                    false
+                );
+                boolean inForeground = ForegroundDetector.getInstance() != null && ForegroundDetector.getInstance().isForeground();
+                if (PushKeepAliveHelper.canStartKeepAliveServiceNow(SDK_INT, useForeground, inForeground)) {
+                    try {
+                        Intent serviceIntent = new Intent(applicationContext, NotificationsService.class);
+                        if (useForeground && SDK_INT >= Build.VERSION_CODES.O) {
+                            serviceIntent.putExtra(NotificationsService.EXTRA_FOREGROUND, true);
+                            applicationContext.startForegroundService(serviceIntent);
+                        } else {
+                            applicationContext.startService(serviceIntent);
+                        }
+                    } catch (Throwable e) {
+                        Log.e("TFOSS", "Failed to start push service", e);
+                        Utilities.stageQueue.postRunnable(ApplicationLoader::wakeUpPushConnections);
+                    }
+                }
+            } else if (!keepAliveEnabled) {
+                try {
+                    applicationContext.stopService(new Intent(applicationContext, NotificationsService.class));
+                } catch (Throwable ignore) {
+                }
             }
         });
+    }
+
+    private static void updateKeepAliveAlarmLocked(boolean schedule, long delayMs) {
+        try {
+            AlarmManager am = (AlarmManager) applicationContext.getSystemService(Context.ALARM_SERVICE);
+            if (am == null) {
+                return;
+            }
+            Intent keepAliveBroadcast = new Intent(applicationContext, AppStartReceiver.class);
+            keepAliveBroadcast.setAction(PushKeepAliveHelper.ACTION_KEEPALIVE);
+            keepAliveBroadcast.setPackage(applicationContext.getPackageName());
+
+            if (schedule) {
+                pendingIntent = PendingIntent.getBroadcast(
+                    applicationContext,
+                    0,
+                    keepAliveBroadcast,
+                    PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE
+                );
+                am.cancel(pendingIntent);
+                long triggerAt = System.currentTimeMillis() + Math.max(1_000L, delayMs);
+                if (SDK_INT >= Build.VERSION_CODES.M) {
+                    am.setAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, triggerAt, pendingIntent);
+                } else {
+                    am.set(AlarmManager.RTC_WAKEUP, triggerAt, pendingIntent);
+                }
+            } else {
+                PendingIntent existing = PendingIntent.getBroadcast(
+                    applicationContext,
+                    0,
+                    keepAliveBroadcast,
+                    PendingIntent.FLAG_NO_CREATE | PendingIntent.FLAG_IMMUTABLE
+                );
+                if (existing != null) {
+                    am.cancel(existing);
+                    existing.cancel();
+                }
+                if (pendingIntent != null) {
+                    am.cancel(pendingIntent);
+                    pendingIntent = null;
+                }
+                PendingIntent legacyServicePi = PendingIntent.getService(
+                    applicationContext,
+                    0,
+                    new Intent(applicationContext, NotificationsService.class),
+                    PendingIntent.FLAG_NO_CREATE | PendingIntent.FLAG_IMMUTABLE
+                );
+                if (legacyServicePi != null) {
+                    am.cancel(legacyServicePi);
+                    legacyServicePi.cancel();
+                }
+            }
+        } catch (Throwable e) {
+            FileLog.e(e);
+        }
     }
 
     @Override
     public void onConfigurationChanged(Configuration newConfig) {
         super.onConfigurationChanged(newConfig);
-
+        // The widget engine's isolated process skips the client's start in onCreate, and so does every callback after it.
         if (org.telegram.utils.twidget.WidgetEngineService.isEngineProcess()) {
             return;
         }
-
         try {
             LocaleController.getInstance().onDeviceConfigurationChange(newConfig);
             AndroidUtilities.checkDisplaySize(applicationContext, newConfig);
@@ -506,8 +654,8 @@ public class ApplicationLoader extends Application {
                 }
                 SharedConfig.pushStringStatus = "__NO_GOOGLE_PLAY_SERVICES__";
                 PushListenerController.sendRegistrationToServer(getPushProvider().getPushType(), null);
-                startPushService();
             }
+            startPushService();
         }, 1000);
     }
 
@@ -521,6 +669,73 @@ public class ApplicationLoader extends Application {
         return true;
     }*/
 
+    private static NetworkCapabilities getActiveNetworkCapabilitiesLocked() {
+        try {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
+                ConnectivityManager cm = connectivityManager;
+                if (cm == null && applicationContext != null) {
+                    cm = connectivityManager = (ConnectivityManager) applicationContext.getSystemService(Context.CONNECTIVITY_SERVICE);
+                }
+                if (cm != null) {
+                    Network activeNetwork = cm.getActiveNetwork();
+                    if (activeNetwork != null) {
+                        return cm.getNetworkCapabilities(activeNetwork);
+                    }
+                }
+            }
+        } catch (Throwable ignore) {
+        }
+        return null;
+    }
+
+    private static long getActiveNetworkHandleLocked() {
+        try {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
+                ConnectivityManager cm = connectivityManager;
+                if (cm == null && applicationContext != null) {
+                    cm = connectivityManager = (ConnectivityManager) applicationContext.getSystemService(Context.CONNECTIVITY_SERVICE);
+                }
+                if (cm != null) {
+                    Network activeNetwork = cm.getActiveNetwork();
+                    if (activeNetwork != null) {
+                        return activeNetwork.getNetworkHandle();
+                    }
+                }
+            }
+        } catch (Throwable ignore) {
+        }
+        return 0L;
+    }
+
+    private static boolean areCapabilitiesOnline(NetworkCapabilities caps) {
+        if (caps == null) {
+            return false;
+        }
+        boolean hasInternet = caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET);
+        boolean notSuspended = Build.VERSION.SDK_INT < Build.VERSION_CODES.P
+                || caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_NOT_SUSPENDED);
+        boolean hasUsableTransport = caps.hasTransport(NetworkCapabilities.TRANSPORT_WIFI)
+                || caps.hasTransport(NetworkCapabilities.TRANSPORT_CELLULAR)
+                || caps.hasTransport(NetworkCapabilities.TRANSPORT_VPN)
+                || caps.hasTransport(NetworkCapabilities.TRANSPORT_ETHERNET);
+        return NetworkConnectivityHelper.isCapabilitiesOnline(true, hasInternet, notSuspended, hasUsableTransport);
+    }
+
+    private static boolean isLegacyNetworkInfoOnline(ConnectivityManager cm, NetworkInfo activeInfo) {
+        if (activeInfo != null && (activeInfo.isConnectedOrConnecting() || activeInfo.isAvailable())) {
+            return true;
+        }
+        if (cm == null) {
+            return false;
+        }
+        NetworkInfo netInfo = cm.getNetworkInfo(ConnectivityManager.TYPE_MOBILE);
+        if (netInfo != null && netInfo.isConnectedOrConnecting()) {
+            return true;
+        }
+        netInfo = cm.getNetworkInfo(ConnectivityManager.TYPE_WIFI);
+        return netInfo != null && netInfo.isConnectedOrConnecting();
+    }
+
     private static long lastNetworkCheck = -1;
     private static void ensureCurrentNetworkGet() {
         final long now = System.currentTimeMillis();
@@ -531,24 +746,35 @@ public class ApplicationLoader extends Application {
     private static void ensureCurrentNetworkGet(boolean force) {
         if (force || currentNetworkInfo == null) {
             try {
-                if (connectivityManager == null) {
+                if (connectivityManager == null && ApplicationLoader.applicationContext != null) {
                     connectivityManager = (ConnectivityManager) ApplicationLoader.applicationContext.getSystemService(Context.CONNECTIVITY_SERVICE);
                 }
-                currentNetworkInfo = connectivityManager.getActiveNetworkInfo();
-                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.N) {
-                    if (networkCallback == null) {
-                        networkCallback = new ConnectivityManager.NetworkCallback() {
-                            @Override
-                            public void onAvailable(@NonNull Network network) {
-                                lastKnownNetworkType = -1;
-                            }
+                if (connectivityManager != null) {
+                    currentNetworkInfo = connectivityManager.getActiveNetworkInfo();
+                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.N && networkCallback == null) {
+                        synchronized (ApplicationLoader.class) {
+                            if (networkCallback == null) {
+                                networkCallback = new ConnectivityManager.NetworkCallback() {
+                                    @Override
+                                    public void onAvailable(@NonNull Network network) {
+                                        long handle = Build.VERSION.SDK_INT >= Build.VERSION_CODES.M ? network.getNetworkHandle() : 0L;
+                                        onSystemNetworkChanged(true, handle);
+                                    }
 
-                            @Override
-                            public void onCapabilitiesChanged(@NonNull Network network, @NonNull NetworkCapabilities networkCapabilities) {
-                                lastKnownNetworkType = -1;
+                                    @Override
+                                    public void onLost(@NonNull Network network) {
+                                        onSystemNetworkChanged(false, getActiveNetworkHandleLocked());
+                                    }
+
+                                    @Override
+                                    public void onCapabilitiesChanged(@NonNull Network network, @NonNull NetworkCapabilities networkCapabilities) {
+                                        long handle = Build.VERSION.SDK_INT >= Build.VERSION_CODES.M ? network.getNetworkHandle() : 0L;
+                                        onSystemNetworkChanged(true, handle);
+                                    }
+                                };
+                                connectivityManager.registerDefaultNetworkCallback(networkCallback);
                             }
-                        };
-                        connectivityManager.registerDefaultNetworkCallback(networkCallback);
+                        }
                     }
                 }
             } catch (Throwable ignore) {
@@ -557,9 +783,66 @@ public class ApplicationLoader extends Application {
         }
     }
 
+    private static void onSystemNetworkChanged(boolean isAvailableEvent, long eventNetworkHandle) {
+        try {
+            if (connectivityManager != null) {
+                currentNetworkInfo = connectivityManager.getActiveNetworkInfo();
+            }
+        } catch (Throwable ignore) {
+        }
+        lastKnownNetworkType = -1;
+        boolean isOnline = isNetworkOnline();
+        int networkType = getCurrentNetworkType();
+        long activeHandle = eventNetworkHandle != 0L ? eventNetworkHandle : getActiveNetworkHandleLocked();
+        long nowElapsed = SystemClock.elapsedRealtime();
+        boolean significant = NetworkConnectivityHelper.isSignificantNetworkTransition(
+            lastNetworkCallbackElapsed,
+            lastNetworkCallbackOnline,
+            isOnline,
+            lastNetworkCallbackType,
+            networkType,
+            lastNetworkCallbackHandle,
+            activeHandle
+        );
+        if (!significant && !PushKeepAliveHelper.shouldNotifyNetworkChange(
+            nowElapsed,
+            lastNetworkCallbackElapsed,
+            lastNetworkCallbackOnline,
+            isOnline,
+            lastNetworkCallbackType,
+            networkType
+        )) {
+            return;
+        }
+        lastNetworkCallbackElapsed = nowElapsed;
+        lastNetworkCallbackOnline = isOnline;
+        lastNetworkCallbackType = networkType;
+        lastNetworkCallbackHandle = activeHandle;
+        DnsFactory.invalidateIpStrategy();
+        Utilities.stageQueue.postRunnable(() -> {
+            boolean isSlow = isConnectionSlow();
+            for (int a = 0; a < UserConfig.MAX_ACCOUNT_COUNT; a++) {
+                if (a == UserConfig.selectedAccount || UserConfig.getInstance(a).isClientActivated()) {
+                    ConnectionsManager manager = ConnectionsManager.getInstance(a);
+                    manager.checkConnection();
+                    if (isAvailableEvent && isOnline && manager.isPushConnectionEnabled()) {
+                        manager.resumeNetworkMaybe();
+                    }
+                    FileLoader.getInstance(a).onNetworkChanged(isSlow);
+                }
+            }
+        });
+    }
+
     public static boolean isRoaming() {
         try {
             ensureCurrentNetworkGet(false);
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+                NetworkCapabilities caps = getActiveNetworkCapabilitiesLocked();
+                if (caps != null) {
+                    return !caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_NOT_ROAMING);
+                }
+            }
             return currentNetworkInfo != null && currentNetworkInfo.isRoaming();
         } catch (Exception e) {
             FileLog.e(e);
@@ -570,12 +853,15 @@ public class ApplicationLoader extends Application {
     public static boolean isConnectedOrConnectingToWiFi() {
         try {
             ensureCurrentNetworkGet(false);
+            NetworkCapabilities caps = getActiveNetworkCapabilitiesLocked();
+            boolean hasWifiOrEthCap = caps != null && (caps.hasTransport(NetworkCapabilities.TRANSPORT_WIFI) || caps.hasTransport(NetworkCapabilities.TRANSPORT_ETHERNET));
+            boolean notSuspended = caps == null || Build.VERSION.SDK_INT < Build.VERSION_CODES.P || caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_NOT_SUSPENDED);
+            boolean legacyWifiOrEth = false;
             if (currentNetworkInfo != null && (currentNetworkInfo.getType() == ConnectivityManager.TYPE_WIFI || currentNetworkInfo.getType() == ConnectivityManager.TYPE_ETHERNET)) {
                 NetworkInfo.State state = currentNetworkInfo.getState();
-                if (state == NetworkInfo.State.CONNECTED || state == NetworkInfo.State.CONNECTING || state == NetworkInfo.State.SUSPENDED) {
-                    return true;
-                }
+                legacyWifiOrEth = state == NetworkInfo.State.CONNECTED || state == NetworkInfo.State.CONNECTING || state == NetworkInfo.State.SUSPENDED;
             }
+            return NetworkConnectivityHelper.isWifiOrEthernet(caps != null, hasWifiOrEthCap, notSuspended, legacyWifiOrEth);
         } catch (Exception e) {
             FileLog.e(e);
         }
@@ -585,9 +871,13 @@ public class ApplicationLoader extends Application {
     public static boolean isConnectedToWiFi() {
         try {
             ensureCurrentNetworkGet(false);
-            if (currentNetworkInfo != null && (currentNetworkInfo.getType() == ConnectivityManager.TYPE_WIFI || currentNetworkInfo.getType() == ConnectivityManager.TYPE_ETHERNET) && currentNetworkInfo.getState() == NetworkInfo.State.CONNECTED) {
-                return true;
-            }
+            NetworkCapabilities caps = getActiveNetworkCapabilitiesLocked();
+            boolean hasWifiOrEthCap = caps != null && (caps.hasTransport(NetworkCapabilities.TRANSPORT_WIFI) || caps.hasTransport(NetworkCapabilities.TRANSPORT_ETHERNET));
+            boolean notSuspended = caps == null || Build.VERSION.SDK_INT < Build.VERSION_CODES.P || caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_NOT_SUSPENDED);
+            boolean legacyWifiOrEth = currentNetworkInfo != null
+                    && (currentNetworkInfo.getType() == ConnectivityManager.TYPE_WIFI || currentNetworkInfo.getType() == ConnectivityManager.TYPE_ETHERNET)
+                    && currentNetworkInfo.getState() == NetworkInfo.State.CONNECTED;
+            return NetworkConnectivityHelper.isWifiOrEthernet(caps != null, hasWifiOrEthCap, notSuspended, legacyWifiOrEth);
         } catch (Exception e) {
             FileLog.e(e);
         }
@@ -616,14 +906,12 @@ public class ApplicationLoader extends Application {
     public static int getAutodownloadNetworkType() {
         try {
             ensureCurrentNetworkGet(false);
-            if (currentNetworkInfo == null) {
-                return StatsController.TYPE_MOBILE;
-            }
-            if (currentNetworkInfo.getType() == ConnectivityManager.TYPE_WIFI || currentNetworkInfo.getType() == ConnectivityManager.TYPE_ETHERNET) {
+            boolean wifiOrEth = isConnectedOrConnectingToWiFi();
+            if (wifiOrEth) {
                 if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.N && (lastKnownNetworkType == StatsController.TYPE_MOBILE || lastKnownNetworkType == StatsController.TYPE_WIFI) && System.currentTimeMillis() - lastNetworkCheckTypeTime < 5000) {
                     return lastKnownNetworkType;
                 }
-                if (connectivityManager.isActiveNetworkMetered()) {
+                if (connectivityManager != null && connectivityManager.isActiveNetworkMetered()) {
                     lastKnownNetworkType = StatsController.TYPE_MOBILE;
                 } else {
                     lastKnownNetworkType = StatsController.TYPE_WIFI;
@@ -631,7 +919,7 @@ public class ApplicationLoader extends Application {
                 lastNetworkCheckTypeTime = System.currentTimeMillis();
                 return lastKnownNetworkType;
             }
-            if (currentNetworkInfo.isRoaming()) {
+            if (isRoaming()) {
                 return StatsController.TYPE_ROAMING;
             }
         } catch (Exception e) {
@@ -653,52 +941,37 @@ public class ApplicationLoader extends Application {
     public static boolean isNetworkOnlineFast() {
         try {
             ensureCurrentNetworkGet(false);
-            if (currentNetworkInfo == null) {
-                return true;
+            NetworkCapabilities caps = getActiveNetworkCapabilitiesLocked();
+            boolean capsOnline = areCapabilitiesOnline(caps);
+            boolean legacyOnline = isLegacyNetworkInfoOnline(connectivityManager, currentNetworkInfo);
+            if (caps != null || currentNetworkInfo != null) {
+                return NetworkConnectivityHelper.isNetworkOnlineWithFallback(caps != null, capsOnline, legacyOnline);
             }
-            if (currentNetworkInfo.isConnectedOrConnecting() || currentNetworkInfo.isAvailable()) {
-                return true;
-            }
-
-            NetworkInfo netInfo = connectivityManager.getNetworkInfo(ConnectivityManager.TYPE_MOBILE);
-            if (netInfo != null && netInfo.isConnectedOrConnecting()) {
-                return true;
-            } else {
-                netInfo = connectivityManager.getNetworkInfo(ConnectivityManager.TYPE_WIFI);
-                if (netInfo != null && netInfo.isConnectedOrConnecting()) {
-                    return true;
-                }
-            }
+            return isNetworkOnlineRealtime();
         } catch (Exception e) {
             FileLog.e(e);
             return true;
         }
-        return false;
     }
 
     public static boolean isNetworkOnlineRealtime() {
         try {
-            ConnectivityManager connectivityManager = (ConnectivityManager) ApplicationLoader.applicationContext.getSystemService(Context.CONNECTIVITY_SERVICE);
-            NetworkInfo netInfo = connectivityManager.getActiveNetworkInfo();
-            if (netInfo != null && (netInfo.isConnectedOrConnecting() || netInfo.isAvailable())) {
+            ensureCurrentNetworkGet(false);
+            ConnectivityManager cm = connectivityManager != null
+                    ? connectivityManager
+                    : (ConnectivityManager) ApplicationLoader.applicationContext.getSystemService(Context.CONNECTIVITY_SERVICE);
+            if (cm == null) {
                 return true;
             }
-
-            netInfo = connectivityManager.getNetworkInfo(ConnectivityManager.TYPE_MOBILE);
-
-            if (netInfo != null && netInfo.isConnectedOrConnecting()) {
-                return true;
-            } else {
-                netInfo = connectivityManager.getNetworkInfo(ConnectivityManager.TYPE_WIFI);
-                if (netInfo != null && netInfo.isConnectedOrConnecting()) {
-                    return true;
-                }
-            }
+            NetworkCapabilities caps = getActiveNetworkCapabilitiesLocked();
+            boolean capsOnline = areCapabilitiesOnline(caps);
+            NetworkInfo activeInfo = cm.getActiveNetworkInfo();
+            boolean legacyOnline = isLegacyNetworkInfoOnline(cm, activeInfo);
+            return NetworkConnectivityHelper.isNetworkOnlineWithFallback(caps != null, capsOnline, legacyOnline);
         } catch (Exception e) {
             FileLog.e(e);
             return true;
         }
-        return false;
     }
 
     public static boolean isNetworkOnline() {
@@ -760,11 +1033,34 @@ public class ApplicationLoader extends Application {
 
     public boolean openApkInstall(Activity activity, File file) {
         try {
-            if (activity == null || file == null || !file.exists()) {
+            if (activity == null || activity.isFinishing() || activity.isDestroyed() || file == null || !file.exists() || !file.isFile()) {
+                return false;
+            }
+            ApkDownloader.VerifyResult verifyResult = ApkDownloader.verifyAndDeleteIfInvalid(ApplicationLoader.applicationContext, file);
+            if (verifyResult != ApkDownloader.VerifyResult.VALID) {
+                if (verifyResult != ApkDownloader.VerifyResult.FILE_MISSING) {
+                    Toast.makeText(ApplicationLoader.applicationContext, LocaleController.getString(R.string.UpdateInstallVerificationFailed), Toast.LENGTH_LONG).show();
+                }
                 return false;
             }
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O && !ApplicationLoader.applicationContext.getPackageManager().canRequestPackageInstalls()) {
                 AlertsCreator.createApkRestrictedDialog(activity, null).show();
+                return false;
+            }
+            if (SilentApkInstaller.isEligible(ApplicationLoader.applicationContext)
+                    && SilentApkInstaller.installSilently(activity, file)) {
+                return true;
+            }
+            return installApkViaActionView(activity, file);
+        } catch (Exception e) {
+            FileLog.e(e);
+            return false;
+        }
+    }
+
+    public boolean installApkViaActionView(Activity activity, File file) {
+        try {
+            if (activity == null || activity.isFinishing() || activity.isDestroyed() || file == null || !file.exists()) {
                 return false;
             }
             Intent intent = new Intent(Intent.ACTION_VIEW);
@@ -775,11 +1071,7 @@ public class ApplicationLoader extends Application {
             } else {
                 intent.setDataAndType(Uri.fromFile(file), "application/vnd.android.package-archive");
             }
-            try {
-                activity.startActivityForResult(intent, 500);
-            } catch (Exception e) {
-                FileLog.e(e);
-            }
+            activity.startActivityForResult(intent, 500);
             return true;
         } catch (Exception e) {
             FileLog.e(e);
@@ -892,5 +1184,18 @@ public class ApplicationLoader extends Application {
             Process.killProcess(Process.myPid());
             System.exit(10);
         });
+    }
+
+    @Override
+    public void onTrimMemory(int level) {
+        super.onTrimMemory(level);
+        if (org.telegram.utils.twidget.WidgetEngineService.isEngineProcess()) {
+            return;
+        }
+        try {
+            ImageLoader.getInstance().trimMemory(level);
+            AyuFilter.trimMemory(level);
+        } catch (Throwable ignore) {
+        }
     }
 }

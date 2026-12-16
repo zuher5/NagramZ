@@ -64,6 +64,7 @@ import org.telegram.ui.ActionBar.SimpleTextView;
 import org.telegram.ui.ActionBar.Theme;
 import org.telegram.ui.ActionBar.ThemeBind;
 import org.telegram.ui.Business.BusinessLinksController;
+import org.telegram.ui.BotProfileWidgetActivity;
 import org.telegram.ui.ChatActivity;
 import org.telegram.ui.Components.Forum.ForumUtilities;
 import org.telegram.ui.ProfileActivity;
@@ -77,6 +78,7 @@ import me.vkryl.android.animator.BoolAnimator;
 import me.vkryl.android.animator.FactorAnimator;
 
 import top.nkbe.niagram.config.NyaConfig;
+import top.nkbe.niagram.helpers.ChatHeaderConfigHelper;
 import top.nkbe.niagram.helpers.MessageHelper;
 
 public class ChatAvatarContainer extends FrameLayout implements FactorAnimator.Target, NotificationCenter.NotificationCenterDelegate, Theme.Colorable {
@@ -90,6 +92,13 @@ public class ChatAvatarContainer extends FrameLayout implements FactorAnimator.T
     public BackupImageView avatarImageView;
     private ActionBarMenuItem avatarOptionsMenuItem;
     private boolean avatarImageIsHidden;
+    private boolean avatarHiddenByHeaderAction;
+    private boolean wantCommunityItem;
+    private boolean topicOrBotForumAvatar;
+    private boolean customHeaderMode;
+    private int compactContentWidth = -1;
+    private int customAvatarPosition = ChatHeaderConfigHelper.AVATAR_LEFT;
+    private boolean customCenterTitle;
     private SimpleTextView titleTextView;
     private AtomicReference<SimpleTextView> titleTextLargerCopyView = new AtomicReference<>();
     private SimpleTextView subtitleTextView;
@@ -599,6 +608,96 @@ public class ChatAvatarContainer extends FrameLayout implements FactorAnimator.T
         return false;
     }
 
+    public boolean isCustomHeaderMode() {
+        return customHeaderMode;
+    }
+
+    public void setCustomHeaderMode(boolean enabled) {
+        if (customHeaderMode != enabled) {
+            customHeaderMode = enabled;
+        }
+        applyCustomHeaderConfig();
+    }
+
+    public void setAvatarHiddenByHeaderAction(boolean hidden) {
+        if (avatarHiddenByHeaderAction != hidden) {
+            avatarHiddenByHeaderAction = hidden;
+            applyCustomHeaderConfig();
+        }
+    }
+
+    public void setTopicOrBotForumAvatar(boolean enabled) {
+        if (topicOrBotForumAvatar != enabled) {
+            topicOrBotForumAvatar = enabled;
+            if (customHeaderMode) {
+                applyCustomHeaderConfig();
+            }
+        }
+    }
+
+    public void setCompactContentWidth(int width) {
+        if (!customHeaderMode || compactContentWidth == width) {
+            return;
+        }
+        compactContentWidth = width;
+        if (isInLayout()) {
+            post(this::requestLayout);
+        } else {
+            requestLayout();
+        }
+    }
+
+    public void applyCustomHeaderConfig() {
+        if (!customHeaderMode) {
+            return;
+        }
+        customAvatarPosition = ChatHeaderConfigHelper.getAvatarPosition();
+        customCenterTitle = ChatHeaderConfigHelper.isCenterTitle();
+        boolean hideAvatar;
+        if (topicOrBotForumAvatar) {
+            hideAvatar = !ChatHeaderConfigHelper.shouldShowTopicIcon(
+                    true,
+                    true,
+                    customAvatarPosition,
+                    avatarHiddenByHeaderAction,
+                    ChatHeaderConfigHelper.isHideTopicIcon());
+        } else {
+            hideAvatar = avatarImageIsHidden
+                    || avatarHiddenByHeaderAction
+                    || customAvatarPosition == ChatHeaderConfigHelper.AVATAR_HIDDEN;
+        }
+        if (avatarImageView != null) {
+            avatarImageView.setVisibility(hideAvatar ? GONE : VISIBLE);
+        }
+        if (hideAvatar) {
+            hideTimeItem(false);
+        }
+        if (starBgItem != null && starFgItem != null) {
+            boolean showStars = stars && !hideAvatar;
+            starBgItem.setVisibility(showStars ? VISIBLE : GONE);
+            starFgItem.setVisibility(showStars ? VISIBLE : GONE);
+        }
+        syncCommunityItemVisibility();
+        if (actionBar != null) {
+            actionBar.setCustomHeaderState(true, !hideAvatar);
+        }
+        if (titleTextView != null) {
+            titleTextView.setGravity(customCenterTitle ? Gravity.CENTER_HORIZONTAL : Gravity.LEFT);
+            titleTextView.setRightDrawableOutside(!customCenterTitle);
+            titleTextView.setScrollNonFitText(customCenterTitle);
+        }
+        if (subtitleTextView != null) {
+            subtitleTextView.setGravity(customCenterTitle ? Gravity.CENTER_HORIZONTAL : Gravity.LEFT);
+            subtitleTextView.setPadding(0, 0, customCenterTitle ? 0 : dp(10), 0);
+        }
+        if (animatedSubtitleTextView != null) {
+            animatedSubtitleTextView.setGravity(customCenterTitle ? Gravity.CENTER_HORIZONTAL : Gravity.LEFT);
+            animatedSubtitleTextView.setPadding(0, 0, customCenterTitle ? 0 : dp(10), 0);
+        }
+        requestLayout();
+        checkActionBar(false);
+    }
+
     protected boolean isPreviewMode() {
         return false;
     }
@@ -746,6 +845,14 @@ public class ChatAvatarContainer extends FrameLayout implements FactorAnimator.T
                 fragment.setChatInfo(parentFragment.getCurrentChatInfo());
                 parentFragment.presentFragment(fragment, removeLast);
             } else {
+                // A bot with a profile page (bot_profile_widget): the page grows out of this header.
+                if (parentFragment.getChatMode() == 0 && !monoforum && !UserObject.isBotForum(user)) {
+                    final BotProfileWidgetActivity page = BotProfileWidgetActivity.of(parentFragment.getCurrentAccount(), user.id);
+                    if (page != null) {
+                        parentFragment.presentFragment(page, removeLast);
+                        return;
+                    }
+                }
                 if (parentFragment.getChatMode() == ChatActivity.MODE_SAVED) {
                     long dialogId = parentFragment.getSavedDialogId();
                     args.putBoolean("saved", true);
@@ -812,6 +919,44 @@ public class ChatAvatarContainer extends FrameLayout implements FactorAnimator.T
 
     @Override
     protected void onMeasure(int widthMeasureSpec, int heightMeasureSpec) {
+        if (customHeaderMode) {
+            final int width = MeasureSpec.getSize(widthMeasureSpec);
+            final int boxW = (compactContentWidth > 0)
+                    ? Math.min(Math.max(0, width - leftPadding), compactContentWidth)
+                    : Math.max(0, width - leftPadding - dp(6));
+            final boolean showAvatar = hasVisibleAvatar();
+            final int avatarW = dp(avatarSizeInDp) - 2;
+            final int textAvailableW = Math.max(0, boxW - (showAvatar ? (avatarW + dp(8) + dp(8)) : dp(16)));
+            avatarImageView.measure(MeasureSpec.makeMeasureSpec(avatarW, MeasureSpec.EXACTLY), MeasureSpec.makeMeasureSpec(avatarW, MeasureSpec.EXACTLY));
+            titleTextView.measure(MeasureSpec.makeMeasureSpec(textAvailableW, MeasureSpec.AT_MOST), MeasureSpec.makeMeasureSpec(dp(24 + 8), MeasureSpec.AT_MOST));
+            if (subtitleTextView != null) {
+                subtitleTextView.measure(MeasureSpec.makeMeasureSpec(textAvailableW, MeasureSpec.AT_MOST), MeasureSpec.makeMeasureSpec(dp(20), MeasureSpec.AT_MOST));
+            } else if (animatedSubtitleTextView != null) {
+                animatedSubtitleTextView.measure(MeasureSpec.makeMeasureSpec(textAvailableW, MeasureSpec.EXACTLY), MeasureSpec.makeMeasureSpec(dp(20), MeasureSpec.AT_MOST));
+            }
+            if (communityItem != null) {
+                communityItem.measure(MeasureSpec.makeMeasureSpec(dp(14), MeasureSpec.EXACTLY), MeasureSpec.makeMeasureSpec(dp(14), MeasureSpec.EXACTLY));
+            }
+            if (timeItem != null) {
+                timeItem.measure(MeasureSpec.makeMeasureSpec(dp(34), MeasureSpec.EXACTLY), MeasureSpec.makeMeasureSpec(dp(34), MeasureSpec.EXACTLY));
+            }
+            if (starBgItem != null) {
+                starBgItem.measure(MeasureSpec.makeMeasureSpec(dp(20), MeasureSpec.EXACTLY), MeasureSpec.makeMeasureSpec(dp(20), MeasureSpec.EXACTLY));
+            }
+            if (starFgItem != null) {
+                starFgItem.measure(MeasureSpec.makeMeasureSpec(dp(20), MeasureSpec.EXACTLY), MeasureSpec.makeMeasureSpec(dp(20), MeasureSpec.EXACTLY));
+            }
+            setMeasuredDimension(width, MeasureSpec.getSize(heightMeasureSpec));
+            if (lastWidth != -1 && lastWidth != width && lastWidth > width) {
+                fadeOutToLessWidth(lastWidth);
+            }
+            SimpleTextView titleTextLargerCopyView = this.titleTextLargerCopyView.get();
+            if (titleTextLargerCopyView != null) {
+                titleTextLargerCopyView.measure(MeasureSpec.makeMeasureSpec(textAvailableW, MeasureSpec.AT_MOST), MeasureSpec.makeMeasureSpec(dp(24), MeasureSpec.AT_MOST));
+            }
+            lastWidth = width;
+            return;
+        }
         int padding = isCentered() ? dp(isPreviewMode() ? 35 : 10) : 0;
         final int width = MeasureSpec.getSize(widthMeasureSpec) + (isCentered() ? 0 : titleTextView.getPaddingRight());
 
@@ -925,6 +1070,81 @@ public class ChatAvatarContainer extends FrameLayout implements FactorAnimator.T
 
     @Override
     protected void onLayout(boolean changed, int left, int top, int right, int bottom) {
+        if (customHeaderMode) {
+            final int actionBarHeight = ActionBar.getCurrentActionBarHeight();
+            final int viewTop = (actionBarHeight - avatarImageView.getMeasuredHeight() - 2) / 2 + (occupyStatusBar ? AndroidUtilities.statusBarHeight : 0);
+            final int subtitleTop = viewTop + dp(glassMode ? 22.66f : 24);
+            final boolean showAvatar = hasVisibleAvatar();
+            final int boxLeft = leftPadding + 1;
+            final int boxW = (compactContentWidth > 0)
+                    ? Math.min(Math.max(0, getWidth() - leftPadding - 1), compactContentWidth)
+                    : Math.max(0, getWidth() - leftPadding - dp(6));
+            final int avatarW = avatarImageView.getMeasuredWidth();
+            final int subW = subtitleTextView != null
+                    ? subtitleTextView.getMeasuredWidth()
+                    : (animatedSubtitleTextView != null ? animatedSubtitleTextView.getMeasuredWidth() : 0);
+            final View parentView = compactContentWidth <= 0 && getParent() instanceof View ? (View) getParent() : null;
+            final ChatHeaderConfigHelper.HeaderLayout hl = parentView != null
+                    ? ChatHeaderConfigHelper.computeScreenCenteredHeaderLayout(
+                            boxLeft, boxW, avatarW, dp(8), dp(8),
+                            titleTextView.getMeasuredWidth(), subW,
+                            customAvatarPosition, showAvatar, customCenterTitle,
+                            getLeft(), parentView.getWidth())
+                    : ChatHeaderConfigHelper.computeHeaderLayout(
+                            boxLeft, boxW, avatarW, dp(8), dp(8),
+                            titleTextView.getMeasuredWidth(), subW,
+                            customAvatarPosition, showAvatar, customCenterTitle);
+            final int avatarLeft = hl.avatarLeft;
+            avatarImageView.layout(avatarLeft, 1 + viewTop, avatarLeft + avatarW, 1 + viewTop + avatarImageView.getMeasuredHeight());
+
+            final int titleLeft = hl.titleLeft;
+            final int subLeft = hl.subtitleLeft;
+            SimpleTextView titleTextLargerCopyView = this.titleTextLargerCopyView.get();
+            if (getSubtitleTextView().getVisibility() != GONE) {
+                titleTextView.layout(titleLeft, viewTop + dp(glassMode ? 0.66f : 1.66f) - titleTextView.getPaddingTop(), titleLeft + titleTextView.getMeasuredWidth(), viewTop + titleTextView.getTextHeight() + dp(glassMode ? 0.66f : 1.66f) - titleTextView.getPaddingTop() + titleTextView.getPaddingBottom());
+                if (titleTextLargerCopyView != null) {
+                    titleTextLargerCopyView.layout(titleLeft, viewTop + dp(glassMode ? 0.66f : 1.66f), titleLeft + titleTextLargerCopyView.getMeasuredWidth(), viewTop + titleTextLargerCopyView.getTextHeight() + dp(glassMode ? 0.66f : 1.66f));
+                }
+            } else {
+                titleTextView.layout(titleLeft, viewTop + dp(glassMode ? 10 : 11) - titleTextView.getPaddingTop(), titleLeft + titleTextView.getMeasuredWidth(), viewTop + titleTextView.getTextHeight() + dp(glassMode ? 10 : 11) - titleTextView.getPaddingTop() + titleTextView.getPaddingBottom());
+                if (titleTextLargerCopyView != null) {
+                    titleTextLargerCopyView.layout(titleLeft, viewTop + dp(glassMode ? 9 : 10), titleLeft + titleTextLargerCopyView.getMeasuredWidth(), viewTop + titleTextLargerCopyView.getTextHeight() + dp(glassMode ? 9 : 10));
+                }
+            }
+            if (communityItem != null) {
+                final int communityItemLeft = avatarLeft + dp(29f);
+                communityItem.layout(
+                        communityItemLeft,
+                        viewTop + dp(27.33f),
+                        communityItemLeft + communityItem.getMeasuredWidth(),
+                        viewTop + dp(27.33f) + communityItem.getMeasuredHeight());
+            }
+            if (timeItem != null) {
+                final int timeItemLeft = avatarLeft + dp(19.333f);
+                timeItem.layout(
+                        timeItemLeft,
+                        viewTop - dp(8),
+                        timeItemLeft + timeItem.getMeasuredWidth(),
+                        viewTop - dp(8) + timeItem.getMeasuredHeight());
+            }
+            final int starLeft = avatarLeft + dp(27f);
+            if (starBgItem != null) {
+                starBgItem.layout(starLeft, viewTop + dp(24), starLeft + starBgItem.getMeasuredWidth(), viewTop + dp(24) + starBgItem.getMeasuredHeight());
+            }
+            if (starFgItem != null) {
+                starFgItem.layout(starLeft, viewTop + dp(24), starLeft + starFgItem.getMeasuredWidth(), viewTop + dp(24) + starFgItem.getMeasuredHeight());
+            }
+            if (subtitleTextView != null) {
+                subtitleTextView.layout(subLeft, subtitleTop, subLeft + subtitleTextView.getMeasuredWidth(), subtitleTop + subtitleTextView.getTextHeight());
+            } else if (animatedSubtitleTextView != null) {
+                animatedSubtitleTextView.layout(subLeft, subtitleTop, subLeft + animatedSubtitleTextView.getMeasuredWidth(), subtitleTop + animatedSubtitleTextView.getTextHeight());
+            }
+            SimpleTextView subtitleTextLargerCopyView = this.subtitleTextLargerCopyView.get();
+            if (subtitleTextLargerCopyView != null) {
+                subtitleTextLargerCopyView.layout(subLeft, subtitleTop, subLeft + subtitleTextLargerCopyView.getMeasuredWidth(), subtitleTop + subtitleTextLargerCopyView.getTextHeight());
+            }
+            return;
+        }
         final int actionBarHeight = ActionBar.getCurrentActionBarHeight();
         final int viewTop = (actionBarHeight - avatarImageView.getMeasuredHeight() - 2) / 2 + (occupyStatusBar ? AndroidUtilities.statusBarHeight : 0);
         final int subtitleTop = viewTop + dp(glassMode ? 22.66f : 24);
@@ -1016,8 +1236,19 @@ public class ChatAvatarContainer extends FrameLayout implements FactorAnimator.T
     }
 
     public void setCommunityItemVisible(boolean visible) {
+        wantCommunityItem = visible;
+        syncCommunityItemVisibility();
+    }
+
+    private void syncCommunityItemVisibility() {
         if (communityItem != null) {
-            communityItem.setVisibility(visible && !avatarImageIsHidden && !isCentered() ? VISIBLE : GONE);
+            boolean show = ChatHeaderConfigHelper.shouldShowCommunityBadge(
+                    wantCommunityItem,
+                    avatarImageIsHidden,
+                    isCentered(),
+                    hasVisibleAvatar(),
+                    ChatHeaderConfigHelper.isHideAvatarArrowBadge());
+            communityItem.setVisibility(show ? VISIBLE : GONE);
         }
     }
 
@@ -1036,7 +1267,7 @@ public class ChatAvatarContainer extends FrameLayout implements FactorAnimator.T
 
 
     public void showTimeItem(boolean animated) {
-        if (avatarImageView.getVisibility() != VISIBLE) {
+        if (avatarImageView.getVisibility() != VISIBLE || NyaConfig.INSTANCE.getHideAvatarTtlBadge().Bool()) {
             return;
         }
         animatorTimeVisible.setValue(true, animated);
@@ -1050,7 +1281,7 @@ public class ChatAvatarContainer extends FrameLayout implements FactorAnimator.T
         if (timerDrawable == null) {
             return;
         }
-        boolean show = !stars;
+        boolean show = !stars && !NyaConfig.INSTANCE.getHideAvatarTtlBadge().Bool();
         if (value == 0 && !secretChatTimer) {
             show = false;
             return;
@@ -1067,27 +1298,28 @@ public class ChatAvatarContainer extends FrameLayout implements FactorAnimator.T
     public void setStars(boolean stars, boolean animated) {
         if (starBgItem == null || starFgItem == null) return;
         this.stars = stars;
+        final boolean showStars = stars && (!customHeaderMode || hasVisibleAvatar());
         if (!animated) {
-            starBgItem.setVisibility(stars ? VISIBLE : INVISIBLE);
-            starBgItem.setAlpha(stars ? 1f : 0f);
-            starBgItem.setScaleX(stars ? 1.1f : 0f);
-            starBgItem.setScaleY(stars ? 1.1f : 0f);
-            starFgItem.setVisibility(stars ? VISIBLE : INVISIBLE);
-            starFgItem.setAlpha(stars ? 1f : 0f);
-            starFgItem.setScaleX(stars ? 1f : 0f);
-            starFgItem.setScaleY(stars ? 1f : 0f);
+            starBgItem.setVisibility(showStars ? VISIBLE : INVISIBLE);
+            starBgItem.setAlpha(showStars ? 1f : 0f);
+            starBgItem.setScaleX(showStars ? 1.1f : 0f);
+            starBgItem.setScaleY(showStars ? 1.1f : 0f);
+            starFgItem.setVisibility(showStars ? VISIBLE : INVISIBLE);
+            starFgItem.setAlpha(showStars ? 1f : 0f);
+            starFgItem.setScaleX(showStars ? 1f : 0f);
+            starFgItem.setScaleY(showStars ? 1f : 0f);
         } else {
-            if (stars) {
+            if (showStars) {
                 starBgItem.setVisibility(VISIBLE);
                 starFgItem.setVisibility(VISIBLE);
             }
-            starBgItem.animate().alpha(stars ? 1f : 0f).scaleX(stars ? 1.1f : 0f).scaleY(stars ? 1.1f : 0f).withEndAction(() -> {
-                if (!stars) {
+            starBgItem.animate().alpha(showStars ? 1f : 0f).scaleX(showStars ? 1.1f : 0f).scaleY(showStars ? 1.1f : 0f).withEndAction(() -> {
+                if (!showStars) {
                     starBgItem.setVisibility(INVISIBLE);
                 }
             }).start();
-            starFgItem.animate().alpha(stars ? 1f : 0f).scaleX(stars ? 1f : 0f).scaleY(stars ? 1f : 0f).withEndAction(() -> {
-                if (!stars) {
+            starFgItem.animate().alpha(showStars ? 1f : 0f).scaleX(showStars ? 1f : 0f).scaleY(showStars ? 1f : 0f).withEndAction(() -> {
+                if (!showStars) {
                     starFgItem.setVisibility(INVISIBLE);
                 }
             }).start();
@@ -1113,7 +1345,7 @@ public class ChatAvatarContainer extends FrameLayout implements FactorAnimator.T
     }
 
     public AnimatedEmojiDrawable.SwapAnimatedEmojiDrawable getBotVerificationDrawable(long icon, boolean animated) {
-        if (icon == 0) {
+        if (icon == 0 || NyaConfig.INSTANCE.getHideChatHeaderVerifiedBadge().Bool()) {
             return null;
         }
         botVerificationDrawable.set(icon, animated);
@@ -1123,30 +1355,31 @@ public class ChatAvatarContainer extends FrameLayout implements FactorAnimator.T
     }
 
     public void setTitle(CharSequence value) {
-        setTitle(value, false, false, false, false, null, false, false);
+        setTitle(value, false, false, false, false, false, null, false);
     }
 
     public void setTitle(CharSequence value, boolean scam, boolean fake, boolean verified, boolean premium, TLRPC.EmojiStatus emojiStatus, boolean animated) {
-        setTitle(value, scam, fake, verified, premium, emojiStatus, animated, false);
+        setTitle(value, scam, fake, false, verified, premium, emojiStatus, animated);
     }
 
-    public void setTitle(CharSequence value, boolean scam, boolean fake, boolean verified, boolean premium, TLRPC.EmojiStatus emojiStatus, boolean animated, boolean scrollable) {
+    public void setTitle(CharSequence value, boolean scam, boolean fake, boolean spam, boolean verified, boolean premium, TLRPC.EmojiStatus emojiStatus, boolean animated) {
         if (value != null) {
             value = MessageHelper.zalgoFilter(value);
             value = Emoji.replaceEmoji(value, titleTextView.getPaint().getFontMetricsInt(), false);
         }
 
         titleTextView.setText(value);
-        titleTextView.setScrollNonFitText(isCentered());
+        titleTextView.setScrollNonFitText(customHeaderMode ? customCenterTitle : isCentered());
         rightDrawableIsScam = false;
-        if (scam || fake) {
+        if (scam || fake || spam) {
             rightDrawableIsScam = true;
-            if (!(titleTextView.getRightDrawable() instanceof ScamDrawable)) {
-                ScamDrawable drawable = new ScamDrawable(11, scam ? 0 : 1);
-                drawable.setColor(getThemedColor(Theme.key_actionBarDefaultSubtitle));
+            final int type = scam ? ScamDrawable.TYPE_SCAM : fake ? ScamDrawable.TYPE_FAKE : ScamDrawable.TYPE_SPAM;
+            if (!(titleTextView.getRightDrawable2() instanceof ScamDrawable) || ((ScamDrawable) titleTextView.getRightDrawable2()).getType() != type) {
+                ScamDrawable drawable = new ScamDrawable(11, type);
+                drawable.setColor(getThemedColor(type == ScamDrawable.TYPE_SPAM ? Theme.key_text_RedRegular : Theme.key_actionBarDefaultSubtitle));
                 titleTextView.setRightDrawable2(drawable);
 //                titleTextView.setRightPadding(0);
-                rightDrawable2ContentDescription = getString(R.string.ScamMessage);
+                rightDrawable2ContentDescription = getString(type == ScamDrawable.TYPE_SPAM ? R.string.SpamBadge : R.string.ScamMessage);
                 rightDrawableIsScamOrVerified = true;
             }
         } else if (verified && NyaConfig.INSTANCE.getHideChatHeaderVerifiedBadge().Bool()) {
@@ -1179,7 +1412,7 @@ public class ChatAvatarContainer extends FrameLayout implements FactorAnimator.T
             } else {
                 rightDrawable2ContentDescription = getString(R.string.AccDescrVerified);
             }
-        } else if (titleTextView.getRightDrawable() instanceof ScamDrawable) {
+        } else if (titleTextView.getRightDrawable2() instanceof ScamDrawable) {
             titleTextView.setRightDrawable2(null);
             rightDrawableIsScamOrVerified = false;
             rightDrawable2ContentDescription = null;
@@ -1959,7 +2192,8 @@ public class ChatAvatarContainer extends FrameLayout implements FactorAnimator.T
         }
         try {
             if (titleTextView != null && titleTextView.getRightDrawable2() instanceof ScamDrawable) {
-                ((ScamDrawable) titleTextView.getRightDrawable2()).setColor(getThemedColor(Theme.key_actionBarDefaultSubtitle));
+                final ScamDrawable scamDrawable = (ScamDrawable) titleTextView.getRightDrawable2();
+                scamDrawable.setColor(getThemedColor(scamDrawable.getType() == ScamDrawable.TYPE_SPAM ? Theme.key_text_RedRegular : Theme.key_actionBarDefaultSubtitle));
             }
         } catch (Exception e) {
             FileLog.e(e);
@@ -1985,6 +2219,23 @@ public class ChatAvatarContainer extends FrameLayout implements FactorAnimator.T
 
     public int getVisualWidth() {
         float width = 0;
+
+        if (customHeaderMode) {
+            if (titleTextView != null) {
+                width = Math.max(width, titleTextView.getExactWidth());
+            }
+            if (subtitleTextView != null) {
+                width = Math.max(width, subtitleTextView.getExactWidth());
+            } else if (animatedSubtitleTextView != null) {
+                width = Math.max(width, animatedSubtitleTextView.getDrawable().getCurrentWidth());
+            }
+            if (hasVisibleAvatar()) {
+                width += dp(avatarSizeInDp) + dp(8) + dp(18);
+            } else {
+                width += dp(28);
+            }
+            return (int) Math.ceil(width);
+        }
 
         if (titleTextView != null) {
             width = Math.max(width, titleTextView.getExactWidthIncludeDrawables());

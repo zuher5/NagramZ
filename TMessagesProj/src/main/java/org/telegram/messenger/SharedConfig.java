@@ -238,7 +238,8 @@ public class SharedConfig {
     public static byte[] pushAuthKey;
     public static byte[] pushAuthKeyId;
     public static boolean forceForumTabs;
-    public static boolean fastWallpaperDisabled;
+    /** The profile's redesign: its colours on the whole screen, the gifts as bubbles; read by each new profile screen. */
+    public static boolean profileNewDesign = false;
     public static boolean frameMetricsEnabled;
 
     public static String directShareHash;
@@ -278,10 +279,9 @@ public class SharedConfig {
     public static boolean storiesIntroShown;
     public static boolean disableVoiceAudioEffects;
     public static boolean forceDisableTabletMode;
-    public static boolean updateStickersOrderOnSend;
+    public static boolean updateStickersOrderOnSend = true;
     public static boolean bigCameraForRound;
     public static Boolean useCamera2Force;
-    public static boolean useNewBlur;
     public static boolean useSurfaceInStories;
     public static boolean photoViewerBlur = true;
     public static boolean payByInvoice;
@@ -312,7 +312,6 @@ public class SharedConfig {
     public static boolean onlyLocalInstantView = false;
     public static boolean directShare = true;
     public static boolean inappCamera = true;
-    public static boolean roundCamera16to9 = true;
     public static boolean noSoundHintShowed = false;
     public static boolean streamMedia = true;
     public static boolean streamAllVideo = false;
@@ -665,7 +664,7 @@ public class SharedConfig {
                     if (updateVersionString == null) {
                         updateVersionString = BuildVars.BUILD_VERSION_STRING;
                     }
-                    if (pendingAppUpdateBuildVersion != updateVersion || pendingAppUpdate.version == null || updateVersionString.compareTo(pendingAppUpdate.version) >= 0 || BuildVars.DEBUG_PRIVATE_VERSION) {
+                    if (pendingAppUpdateBuildVersion != updateVersion || pendingAppUpdate.version == null || BuildVars.DEBUG_PRIVATE_VERSION) {
                         pendingAppUpdate = null;
                         AndroidUtilities.runOnUIThread(SharedConfig::saveConfig);
                     }
@@ -689,7 +688,6 @@ public class SharedConfig {
             playOrderReversed = !shuffleMusic && preferences.getBoolean("playOrderReversed", false);
             inappCamera = preferences.getBoolean("inappCamera", true);
             hasCameraCache = preferences.contains("cameraCache");
-            roundCamera16to9 = true;
             repeatMode = preferences.getInt("repeatMode", 0);
             fontSize = preferences.getInt("fons_size", AndroidUtilities.isTablet() && !AndroidUtilities.isFold() ? 18 : 16);
             fontSizeIsDefault = !preferences.contains("fons_size");
@@ -699,7 +697,7 @@ public class SharedConfig {
             useSystemEmoji = preferences.getBoolean("useSystemEmoji", false);
             useSystemBoldFont = preferences.getBoolean("useSystemBoldFont", false);
             forceForumTabs = preferences.getBoolean("forceForumTabs", false);
-            fastWallpaperDisabled = preferences.getBoolean("fastWallpaperDisabled", false);
+            profileNewDesign = preferences.getBoolean("profileNewDesign", false);
             frameMetricsEnabled = preferences.getBoolean("frameMetricsEnabled", false);
             if (useSystemBoldFont) {
                 AndroidUtilities.mediumTypeface = null;
@@ -756,9 +754,6 @@ public class SharedConfig {
             isFloatingDebugActive = preferences.getBoolean("floatingDebugActive", false);
             updateStickersOrderOnSend = preferences.getBoolean("updateStickersOrderOnSend", false);
             dayNightWallpaperSwitchHint = preferences.getInt("dayNightWallpaperSwitchHint", 0);
-            bigCameraForRound = preferences.getBoolean("bigCameraForRound", false);
-            useNewBlur = preferences.getBoolean("useNewBlur", true);
-            useCamera2Force = !preferences.contains("useCamera2Force_2") ? null : preferences.getBoolean("useCamera2Force_2", false);
             useSurfaceInStories = preferences.getBoolean("useSurfaceInStories", Build.VERSION.SDK_INT >= 30);
             payByInvoice = preferences.getBoolean("payByInvoice", false);
             photoViewerBlur = preferences.getBoolean("photoViewerBlur", true);
@@ -1225,12 +1220,9 @@ public class SharedConfig {
         editor.apply();
     }
 
-    public static void toggleFastWallpaperDisabled() {
-        fastWallpaperDisabled = !fastWallpaperDisabled;
-        SharedPreferences preferences = MessagesController.getGlobalMainSettings();
-        SharedPreferences.Editor editor = preferences.edit();
-        editor.putBoolean("fastWallpaperDisabled", fastWallpaperDisabled);
-        editor.apply();
+    public static void toggleProfileNewDesign() {
+        profileNewDesign = !profileNewDesign;
+        MessagesController.getGlobalMainSettings().edit().putBoolean("profileNewDesign", profileNewDesign).apply();
     }
 
     public static void toggleFrameMetricsEnabled() {
@@ -1489,10 +1481,6 @@ public class SharedConfig {
         editor.apply();
     }
 
-    public static void toggleChatBlur() {
-        LiteMode.toggleFlag(LiteMode.FLAG_CHAT_BLUR);
-    }
-
     public static void toggleForceDisableTabletMode() {
         forceDisableTabletMode = !forceDisableTabletMode;
         SharedPreferences preferences = MessagesController.getGlobalMainSettings();
@@ -1506,14 +1494,6 @@ public class SharedConfig {
         SharedPreferences preferences = MessagesController.getGlobalMainSettings();
         SharedPreferences.Editor editor = preferences.edit();
         editor.putBoolean("inappCamera", inappCamera);
-        editor.apply();
-    }
-
-    public static void toggleRoundCamera16to9() {
-        roundCamera16to9 = !roundCamera16to9;
-        SharedPreferences preferences = MessagesController.getGlobalMainSettings();
-        SharedPreferences.Editor editor = preferences.edit();
-        editor.putBoolean("roundCamera16to9", roundCamera16to9);
         editor.apply();
     }
 
@@ -1961,7 +1941,7 @@ public class SharedConfig {
     }
 
     public static boolean canBlurChat() {
-        return getDevicePerformanceClass() >= (Build.VERSION.SDK_INT >= 31 ? PERFORMANCE_CLASS_AVERAGE : PERFORMANCE_CLASS_HIGH) || BuildVars.DEBUG_PRIVATE_VERSION;
+        return LiteMode.isBlurSupported();
     }
 
     public static boolean chatBlurEnabled() {
@@ -2021,32 +2001,7 @@ public class SharedConfig {
         return getDevicePerformanceClass() <= PERFORMANCE_CLASS_AVERAGE;
     }
 
-    public static void toggleRoundCamera() {
-        bigCameraForRound = !bigCameraForRound;
-        ApplicationLoader.applicationContext.getSharedPreferences("mainconfig", Activity.MODE_PRIVATE)
-                .edit()
-                .putBoolean("bigCameraForRound", bigCameraForRound)
-                .apply();
-    }
 
-    public static void toggleUseNewBlur() {
-        useNewBlur = !useNewBlur;
-        ApplicationLoader.applicationContext.getSharedPreferences("mainconfig", Activity.MODE_PRIVATE)
-                .edit()
-                .putBoolean("useNewBlur", useNewBlur)
-                .apply();
-    }
-
-    public static boolean isUsingCamera2(int currentAccount) {
-        return useCamera2Force == null ? !MessagesController.getInstance(currentAccount).androidDisableRoundCamera2 : useCamera2Force;
-    }
-
-    public static void toggleUseCamera2(int currentAccount) {
-        ApplicationLoader.applicationContext.getSharedPreferences("mainconfig", Activity.MODE_PRIVATE)
-                .edit()
-                .putBoolean("useCamera2Force_2", useCamera2Force = !isUsingCamera2(currentAccount))
-                .apply();
-    }
 
 
     @Deprecated

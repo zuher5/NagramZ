@@ -14,7 +14,9 @@ import org.telegram.messenger.SharedConfig
 import top.nkbe.niagram.NekoXConfig
 import top.nkbe.niagram.config.ConfigItem
 import top.nkbe.niagram.config.ConfigItemKeyLinked
+import top.nkbe.niagram.helpers.ChatHeaderConfigHelper
 import top.nkbe.niagram.helpers.CloudSettingsHelper
+import top.nkbe.niagram.helpers.remote.UpdateCheckPolicy
 import top.nkbe.niagram.llm.utils.UrlNormalizer
 import java.io.ByteArrayInputStream
 import java.io.ObjectInputStream
@@ -610,9 +612,21 @@ object NyaConfig {
             ConfigItem.configTypeInt,
             0
         )
+    val enablePanguOnReceiving =
+        addConfig(
+            "EnablePanguOnReceiving",
+            ConfigItem.configTypeBool,
+            false
+        )
     val enablePanguOnSending =
         addConfig(
             "EnablePanguOnSending",
+            ConfigItem.configTypeBool,
+            false
+        )
+    val enablePanguOnEditing =
+        addConfig(
+            "EnablePanguOnEditing",
             ConfigItem.configTypeBool,
             false
         )
@@ -625,6 +639,12 @@ object NyaConfig {
     val preferOriginalQuality =
         addConfig(
             "PreferOriginalQuality",
+            ConfigItem.configTypeBool,
+            false
+        )
+    val preferH264Video =
+        addConfig(
+            "PreferH264Video",
             ConfigItem.configTypeBool,
             false
         )
@@ -822,6 +842,7 @@ object NyaConfig {
 
     @JvmField val customAudioBitrate = addConfig("customAudioBitrate", ConfigItem.configTypeInt, 32)
     @JvmField val enhancedFileLoader = addConfig("enhancedFileLoader", ConfigItem.configTypeInt, ENHANCED_LOADER_OFF)
+    @JvmField val maxConcurrentDownloads = addConfig("maxConcurrentDownloads", ConfigItem.configTypeInt, 3)
     @JvmField val uploadBoost = addConfig("uploadBoost", ConfigItem.configTypeBool, false)
     @JvmField val useOSMDroidMap = addConfig("useOSMDroidMap", ConfigItem.configTypeBool, true)
     @JvmField val mapDriftingFixForGoogleMaps = addConfig("mapDriftingFixForGoogleMaps", ConfigItem.configTypeBool, true)
@@ -1194,6 +1215,12 @@ object NyaConfig {
             ConfigItem.configTypeBool,
             false
         )
+    val wideChannelPosts =
+        addConfig(
+            "WideChannelPosts",
+            ConfigItem.configTypeBool,
+            false
+        )
     val preferredTranslateTargetLang =
         addConfig(
             "PreferredTranslateTargetLang",
@@ -1223,7 +1250,7 @@ object NyaConfig {
         addConfig(
             "CenterActionBarTitleType",
             ConfigItem.configTypeInt,
-            1 // 0: off; 1: always on; 2: settings only; 3: chats only
+            1 // 0: off; 1: non-chat screens (all); 2: settings & lists only; 3: legacy chats-only (migrated)
         )
     val hideArchive =
         addConfig(
@@ -1581,6 +1608,12 @@ object NyaConfig {
             ConfigItem.configTypeInt,
             1 // 0: off; 1: release; 2: beta
         )
+    val checkUpdateOnLaunch =
+        addConfig(
+            "CheckUpdateOnLaunch",
+            ConfigItem.configTypeBool,
+            true
+        )
     val premiumItemEmojiStatus =
         addConfig(
             "PremiumItemEmojiStatus",
@@ -1777,6 +1810,12 @@ object NyaConfig {
             ConfigItem.configTypeBool,
             false
         )
+    val hideChatSearchIcon =
+        addConfig(
+            "HideChatSearchIcon",
+            ConfigItem.configTypeBool,
+            false
+        )
     val hideFloatingDate =
         addConfig(
             "HideFloatingDate",
@@ -1786,6 +1825,18 @@ object NyaConfig {
     val hideMessageTime =
         addConfig(
             "HideMessageTime",
+            ConfigItem.configTypeBool,
+            false
+        )
+    val hideMessageViews =
+        addConfig(
+            "HideMessageViews",
+            ConfigItem.configTypeBool,
+            false
+        )
+    val hideMessageForwards =
+        addConfig(
+            "HideMessageForwards",
             ConfigItem.configTypeBool,
             false
         )
@@ -1804,6 +1855,12 @@ object NyaConfig {
     val hideAvatarTtlBadge =
         addConfig(
             "HideAvatarTtlBadge",
+            ConfigItem.configTypeBool,
+            false
+        )
+    val hideAvatarArrowBadge =
+        addConfig(
+            "HideAvatarArrowBadge",
             ConfigItem.configTypeBool,
             false
         )
@@ -1887,6 +1944,36 @@ object NyaConfig {
             ConfigItem.configTypeBool,
             true
         )
+    val embedFixerEnabled =
+        addConfig(
+            "EmbedFixerEnabled",
+            ConfigItem.configTypeBool,
+            true
+        )
+    val embedFixerX =
+        addConfig(
+            "EmbedFixerX",
+            ConfigItem.configTypeBool,
+            true
+        )
+    val embedFixerInstagram =
+        addConfig(
+            "EmbedFixerInstagram",
+            ConfigItem.configTypeBool,
+            true
+        )
+    val embedFixerPixiv =
+        addConfig(
+            "EmbedFixerPixiv",
+            ConfigItem.configTypeBool,
+            true
+        )
+    val embedFixerReddit =
+        addConfig(
+            "EmbedFixerReddit",
+            ConfigItem.configTypeBool,
+            false
+        )
     val cleanTrackingParams =
         addConfig(
             "CleanTrackingParams",
@@ -1935,6 +2022,12 @@ object NyaConfig {
             ConfigItem.configTypeBool,
             false
         )
+    val mainTabsShowTitles =
+        addConfig(
+            "MainTabsShowTitles",
+            ConfigItem.configTypeBool,
+            true
+        )
     val mainTabsLiquidGlass =
         addConfig(
             "MainTabsLiquidGlass",
@@ -1944,6 +2037,66 @@ object NyaConfig {
     val mainTabsHideContacts =
         addConfig(
             "MainTabsHideContacts",
+            ConfigItem.configTypeBool,
+            false
+        )
+    val mainTabsShowNews =
+        addConfig(
+            "MainTabsShowNews",
+            ConfigItem.configTypeBool,
+            true
+        )
+    val mainTabsShowContacts =
+        addConfig(
+            "MainTabsShowContacts",
+            ConfigItem.configTypeBool,
+            true
+        )
+    val mainTabsShowCalls =
+        addConfig(
+            "MainTabsShowCalls",
+            ConfigItem.configTypeBool,
+            false
+        )
+    val mainTabsShowSettings =
+        addConfig(
+            "MainTabsShowSettings",
+            ConfigItem.configTypeBool,
+            true
+        )
+    val mainTabsShowProfile =
+        addConfig(
+            "MainTabsShowProfile",
+            ConfigItem.configTypeBool,
+            true
+        )
+    val mainTabsButtonWidth =
+        addConfig(
+            "MainTabsButtonWidth",
+            ConfigItem.configTypeInt,
+            0
+        )
+    val mainTabsAlignment =
+        addConfig(
+            "MainTabsAlignment",
+            ConfigItem.configTypeInt,
+            0
+        )
+    val mainTabsHidePermissionWarning =
+        addConfig(
+            "MainTabsHidePermissionWarning",
+            ConfigItem.configTypeBool,
+            false
+        )
+    val mainTabsLongPressChatsRecent =
+        addConfig(
+            "MainTabsLongPressChatsRecent",
+            ConfigItem.configTypeBool,
+            true
+        )
+    val mainTabsSettingsOnNegativeOne =
+        addConfig(
+            "MainTabsSettingsOnNegativeOne",
             ConfigItem.configTypeBool,
             false
         )
@@ -1971,17 +2124,95 @@ object NyaConfig {
             ConfigItem.configTypeBool,
             false
         )
-    val liquidGlassAngle =
+    val glassOpacity =
         addConfig(
-            "LiquidGlassAngle",
+            "GlassOpacity",
+            ConfigItem.configTypeInt,
+            75
+        )
+    val glassMainTabsOpacity =
+        addConfig(
+            "GlassMainTabsOpacity",
+            ConfigItem.configTypeInt,
+            75
+        )
+    val glassMenuOpacity =
+        addConfig(
+            "GlassMenuOpacity",
+            ConfigItem.configTypeInt,
+            78
+        )
+    val glassMenuBlur =
+        addConfig(
+            "GlassMenuBlur",
+            ConfigItem.configTypeInt,
+            50
+        )
+    val glassRimStrength =
+        addConfig(
+            "GlassRimStrength",
+            ConfigItem.configTypeInt,
+            100
+        )
+    val glassRefractStrength =
+        addConfig(
+            "GlassRefractStrength",
+            ConfigItem.configTypeInt,
+            100
+        )
+    val glassRefractAngle =
+        addConfig(
+            "GlassRefractAngle",
             ConfigItem.configTypeInt,
             0
         )
-    val liquidGlassIntensity =
+    val glassMenuBlurChatBg =
         addConfig(
-            "LiquidGlassIntensity",
+            "GlassMenuBlurChatBg",
+            ConfigItem.configTypeBool,
+            false
+        )
+    val glassMenuSlideSelect =
+        addConfig(
+            "GlassMenuSlideSelect",
+            ConfigItem.configTypeBool,
+            true
+        )
+    val collapseChatMenuNiagram =
+        addConfig(
+            "CollapseChatMenuNiagram",
+            ConfigItem.configTypeBool,
+            false
+        )
+    val chatHeaderCompactCapsule =
+        addConfig(
+            "ChatHeaderCompactCapsule",
+            ConfigItem.configTypeBool,
+            false
+        )
+    val chatHeaderAvatarPosition =
+        addConfig(
+            "ChatHeaderAvatarPosition",
             ConfigItem.configTypeInt,
-            75
+            0
+        )
+    val chatHeaderCenterTitle =
+        addConfig(
+            "ChatHeaderCenterTitle",
+            ConfigItem.configTypeBool,
+            false
+        )
+    val chatHeaderHideCapsuleBg =
+        addConfig(
+            "ChatHeaderHideCapsuleBg",
+            ConfigItem.configTypeBool,
+            false
+        )
+    val chatHeaderHideTopicIcon =
+        addConfig(
+            "ChatHeaderHideTopicIcon",
+            ConfigItem.configTypeBool,
+            false
         )
     val hideBottomNavigationBar =
         addConfig(
@@ -2017,6 +2248,7 @@ object NyaConfig {
     val showMenuNewGroup = addConfig("ShowMenuNewGroup", ConfigItem.configTypeBool, true)
     val showMenuNewChannel = addConfig("ShowMenuNewChannel", ConfigItem.configTypeBool, true)
     val showMenuContacts = addConfig("ShowMenuContacts", ConfigItem.configTypeBool, true)
+    val showMenuNews = addConfig("ShowMenuNews", ConfigItem.configTypeBool, true)
     val showMenuRecentChats = addConfig("ShowMenuRecentChats", ConfigItem.configTypeBool, true)
     val showMenuArchive = addConfig("ShowMenuArchive", ConfigItem.configTypeBool, true)
     val showMenuSavedMessages = addConfig("ShowMenuSavedMessages", ConfigItem.configTypeBool, true)
@@ -2146,6 +2378,43 @@ object NyaConfig {
         if (normalizedLlmApiUrl != currentLlmApiUrl) {
             llmApiUrl.setConfigString(normalizedLlmApiUrl)
         }
+
+        val prefs = getPreferences()
+        val hasSavedCheckOnLaunch = prefs.contains(checkUpdateOnLaunch.key)
+        val hasSavedChannel = prefs.contains(autoUpdateChannel.key)
+        val rawChannel = autoUpdateChannel.Int()
+        val migratedCheckOnLaunch = UpdateCheckPolicy.resolveMigratedCheckOnLaunch(
+            hasSavedCheckOnLaunch,
+            checkUpdateOnLaunch.Bool(),
+            hasSavedChannel,
+            rawChannel
+        )
+        if (!hasSavedCheckOnLaunch && migratedCheckOnLaunch != checkUpdateOnLaunch.Bool()) {
+            checkUpdateOnLaunch.setConfigBool(migratedCheckOnLaunch)
+        }
+        val normalizedChannel = UpdateCheckPolicy.normalizeChannel(rawChannel)
+        if (rawChannel != normalizedChannel) {
+            autoUpdateChannel.setConfigInt(normalizedChannel)
+        }
+
+        if (!prefs.contains("CenterActionBarTitleMigratedV2")) {
+            val resolved = ChatHeaderConfigHelper.resolveLegacyCenteredTitleMigration(
+                centerActionBarTitle.Bool(),
+                centerActionBarTitleType.Int(),
+                prefs.contains(chatHeaderCenterTitle.key),
+                chatHeaderCenterTitle.Bool()
+            )
+            if (resolved.centerActionBarTitle != centerActionBarTitle.Bool()) {
+                centerActionBarTitle.setConfigBool(resolved.centerActionBarTitle)
+            }
+            if (resolved.centerActionBarTitleType != centerActionBarTitleType.Int()) {
+                centerActionBarTitleType.setConfigInt(resolved.centerActionBarTitleType)
+            }
+            if (resolved.chatHeaderCenterTitle != chatHeaderCenterTitle.Bool()) {
+                chatHeaderCenterTitle.setConfigBool(resolved.chatHeaderCenterTitle)
+            }
+            prefs.edit { putBoolean("CenterActionBarTitleMigratedV2", true) }
+        }
     }
 
     private fun resetInvalidConfig(o: ConfigItem, e: RuntimeException) {
@@ -2255,6 +2524,9 @@ object NyaConfig {
             }
             if (prefs.contains("HideGiftButton") && !prefs.contains("HideGiftButtons")) {
                 prefs.edit().putBoolean("HideGiftButtons", prefs.getBoolean("HideGiftButton", false)).remove("HideGiftButton").apply()
+            }
+            if (prefs.contains("ShowForwardCount") && !prefs.contains("HideMessageForwards")) {
+                prefs.edit().putBoolean("HideMessageForwards", !prefs.getBoolean("ShowForwardCount", true)).apply()
             }
             for (i in configs.indices) {
                 val o = configs[i]

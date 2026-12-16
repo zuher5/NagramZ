@@ -37,6 +37,7 @@ import org.telegram.messenger.BuildConfig;
 import org.telegram.messenger.BuildVars;
 import org.telegram.messenger.CaptchaController;
 import org.telegram.messenger.EmuDetector;
+import org.telegram.messenger.FeedReports;
 import org.telegram.messenger.FileLoadOperation;
 import org.telegram.messenger.FileLoader;
 import org.telegram.messenger.FileLog;
@@ -310,12 +311,7 @@ public class ConnectionsManager extends BaseController {
     }
 
     public boolean isPushConnectionEnabled() {
-        SharedPreferences preferences = MessagesController.getGlobalNotificationsSettings();
-        if (preferences.contains("pushConnection")) {
-            return preferences.getBoolean("pushConnection", true);
-        } else {
-            return MessagesController.getMainSettings(UserConfig.selectedAccount).getBoolean("backgroundConnection", false);
-        }
+        return ApplicationLoader.isPushConnectionEnabledForAccount(currentAccount);
     }
 
     public long getCurrentTimeMillis() {
@@ -746,8 +742,15 @@ public class ConnectionsManager extends BaseController {
             packageId = "";
         }
 
+        // Server config: the account's sessions run on the Rust MTProto engine (jni/tgnet/EngineHost.h).
+        // Read at each account's first init, so a change takes effect after a restart.
+        native_setRustEngine(currentAccount, isMtprotoEngineEnabled(currentAccount));
         native_init(currentAccount, version, layer, apiId, deviceModel, systemVersion, appVersion, langCode, systemLangCode, configPath, logPath, regId, cFingerprint, installer, packageId, timezoneOffset, userId, userPremium, enablePushConnection, ApplicationLoader.isNetworkOnline(), ApplicationLoader.getCurrentNetworkType(), SharedConfig.measureDevicePerformanceClass());
         checkConnection();
+    }
+
+    private static boolean isMtprotoEngineEnabled(int account) {
+        return org.telegram.messenger.AppGlobalConfig.mtprotoEngineAtStart(account);
     }
 
     public static void setLangCode(String langCode) {
@@ -911,6 +914,7 @@ public class ConnectionsManager extends BaseController {
     public static void onConnectionStateChanged(final int state, final int currentAccount) {
         AndroidUtilities.runOnUIThread(() -> {
             getInstance(currentAccount).connectionState = state;
+            FeedReports.connectionChanged(currentAccount, state); // reads in flight at a drop (O7)
             AccountInstance.getInstance(currentAccount).getNotificationCenter().postNotificationName(NotificationCenter.didUpdateConnectionState);
         });
     }
@@ -1126,6 +1130,7 @@ public class ConnectionsManager extends BaseController {
     public static native void native_setRegId(int currentAccount, String regId);
     public static native void native_setSystemLangCode(int currentAccount, String langCode);
     public static native void native_setJava(boolean useJavaByteBuffers);
+    public static native void native_setRustEngine(int currentAccount, boolean value);
     public static native void native_setPushConnectionEnabled(int currentAccount, boolean value);
     public static native void native_applyDnsConfig(int currentAccount, long address, String phone, int date);
     public static native long native_checkProxy(int currentAccount, String address, int port, String username, String password, String secret, RequestTimeDelegate requestTimeDelegate);
@@ -1281,7 +1286,6 @@ public class ConnectionsManager extends BaseController {
             }
             ByteArrayOutputStream outbuf = null;
             InputStream httpConnectionStream = null;
-            boolean done = false;
             try {
                 URL downloadUrl = new URL("https://www.google.com/resolve?name=" + currentHostName + "&type=A");
                 URLConnection httpConnection = downloadUrl.openConnection();
@@ -1318,7 +1322,6 @@ public class ConnectionsManager extends BaseController {
                         return new ResolvedDomain(addresses, SystemClock.elapsedRealtime());
                     }
                 }
-                done = true;
             } catch (Throwable e) {
                 FileLog.e(e, false);
             } finally {
@@ -1337,15 +1340,13 @@ public class ConnectionsManager extends BaseController {
 
                 }
             }
-            if (!done) {
-                try {
-                    InetAddress address = InetAddress.getByName(currentHostName);
-                    ArrayList<String> addresses = new ArrayList<>(1);
-                    addresses.add(address.getHostAddress());
-                    return new ResolvedDomain(addresses, SystemClock.elapsedRealtime());
-                } catch (Exception e) {
-                    FileLog.e(e, false);
-                }
+            try {
+                InetAddress address = InetAddress.getByName(currentHostName);
+                ArrayList<String> addresses = new ArrayList<>(1);
+                addresses.add(address.getHostAddress());
+                return new ResolvedDomain(addresses, SystemClock.elapsedRealtime());
+            } catch (Exception e) {
+                FileLog.e(e, false);
             }
             return null;
         }
@@ -1467,10 +1468,21 @@ public class ConnectionsManager extends BaseController {
         }
 
         @Override
+        protected void onCancelled() {
+            Utilities.stageQueue.postRunnable(() -> {
+                if (currentTask == this) {
+                    currentTask = null;
+                }
+            });
+        }
+
+        @Override
         protected void onPostExecute(final NativeByteBuffer result) {
             Utilities.stageQueue.postRunnable(() -> {
                 FileLog.d("3. currentTask = null, result = " + result);
-                currentTask = null;
+                if (currentTask == this) {
+                    currentTask = null;
+                }
                 if (result != null) {
                     native_applyDnsConfig(currentAccount, result.address, AccountInstance.getInstance(currentAccount).getUserConfig().getClientPhone(), responseDate);
                 } else {
@@ -1588,10 +1600,21 @@ public class ConnectionsManager extends BaseController {
         }
 
         @Override
+        protected void onCancelled() {
+            Utilities.stageQueue.postRunnable(() -> {
+                if (currentTask == this) {
+                    currentTask = null;
+                }
+            });
+        }
+
+        @Override
         protected void onPostExecute(final NativeByteBuffer result) {
             Utilities.stageQueue.postRunnable(() -> {
                 FileLog.d("5. currentTask = null");
-                currentTask = null;
+                if (currentTask == this) {
+                    currentTask = null;
+                }
                 if (result != null) {
                     native_applyDnsConfig(currentAccount, result.address, AccountInstance.getInstance(currentAccount).getUserConfig().getClientPhone(), responseDate);
                 } else {
@@ -1642,9 +1665,20 @@ public class ConnectionsManager extends BaseController {
         }
 
         @Override
+        protected void onCancelled() {
+            Utilities.stageQueue.postRunnable(() -> {
+                if (currentTask == this) {
+                    currentTask = null;
+                }
+            });
+        }
+
+        @Override
         protected void onPostExecute(final NativeByteBuffer result) {
             Utilities.stageQueue.postRunnable(() -> {
-                currentTask = null;
+                if (currentTask == this) {
+                    currentTask = null;
+                }
                 if (result != null) {
                     native_applyDnsConfig(currentAccount, result.address, AccountInstance.getInstance(currentAccount).getUserConfig().getClientPhone(), responseDate);
                 } else {

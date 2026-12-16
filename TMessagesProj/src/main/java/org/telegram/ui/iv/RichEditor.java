@@ -27,6 +27,7 @@ import android.graphics.drawable.Drawable;
 import android.graphics.drawable.GradientDrawable;
 import android.os.Build;
 import android.text.SpannableString;
+import android.text.SpannableStringBuilder;
 import android.text.Spanned;
 import android.text.TextUtils;
 import android.util.TypedValue;
@@ -102,6 +103,8 @@ import org.telegram.ui.Components.blur3.drawable.BlurredBackgroundDrawable;
 import org.telegram.ui.Components.chat.ChatInputViewsContainer;
 import org.telegram.ui.Stories.recorder.ButtonWithCounterView;
 
+import top.nkbe.niagram.config.NyaConfig;
+
 import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.HashSet;
@@ -150,6 +153,12 @@ public class RichEditor extends BaseFragment implements NotificationCenter.Notif
         return this;
     }
 
+    public RichEditor setForcePersistDraft(boolean force) {
+        forcePersistDraft = force;
+        return this;
+    }
+
+    private boolean forcePersistDraft;
     private MessageObject editingMessageObject;
     private ChatInputViewsContainer animateInputView;
     private ChatActivityEnterView animateEnterView;
@@ -535,7 +544,8 @@ public class RichEditor extends BaseFragment implements NotificationCenter.Notif
         container.addView(listView.getOverlayView(), LayoutHelper.createFrame(LayoutHelper.MATCH_PARENT, LayoutHelper.MATCH_PARENT));
 
         if (initialRichMessage != null) {
-            listView.loadRichMessage(initialRichMessage);
+            final TL_iv.RichMessage cloned = RichMessageConvert.cloneRichMessage(initialRichMessage);
+            listView.loadRichMessage(cloned != null ? cloned : initialRichMessage);
         } else if (initialHtml != null) {
             listView.loadHtml(initialHtmlBefore, initialHtml, initialHtmlAfter);
         } else if (initialText != null) {
@@ -624,6 +634,7 @@ public class RichEditor extends BaseFragment implements NotificationCenter.Notif
         ThemeBind.colorFilter(aiButton, Theme.key_windowBackgroundWhiteBlackText, getResourceProvider(), PorterDuff.Mode.SRC_IN);
         aiButton.setBackground(withShadow(Theme.createRadSelectorDrawable(getThemedColor(Theme.key_windowBackgroundWhite), Theme.blendOver(getThemedColor(Theme.key_windowBackgroundWhite), getThemedColor(Theme.key_listSelector)), dp(22), dp(22))));
         bottomPanel.addView(aiButton, LayoutHelper.createLinear(44, 44, 0, Gravity.LEFT | Gravity.CENTER_VERTICAL, 0, 0, 8, 0));
+        if (NyaConfig.INSTANCE.getDisableAiEditor().Bool()) aiButton.setVisibility(View.GONE);
         ScaleStateListAnimator.apply(aiButton);
         aiButton.setContentDescription(getString(R.string.AIEditor));
         aiButton.setOnClickListener(v -> {
@@ -986,6 +997,7 @@ public class RichEditor extends BaseFragment implements NotificationCenter.Notif
         aiStyleButton.setContentDescription(getString(R.string.AIEditor));
         aiStyleButton.setOnClickListener(v -> onAiStyleSelection());
         formattingLayout1.addView(aiStyleButton, LayoutHelper.createLinear(38, 38, Gravity.CENTER_VERTICAL));
+        if (NyaConfig.INSTANCE.getDisableAiEditor().Bool()) aiStyleButton.setVisibility(View.GONE);
 
         final int sendIcon = editingMessageObject != null ? R.drawable.input_done : (isInScheduleMode() ? R.drawable.input_schedule : R.drawable.send_plane_24);
         sendButton = new ChatActivityEnterView.SendButton(context, sendIcon, getResourceProvider(), true) {
@@ -1919,7 +1931,6 @@ public class RichEditor extends BaseFragment implements NotificationCenter.Notif
 
     private boolean isSendLocked() {
         return !MessagesController.getInstance(currentAccount).richEditorAllowed()
-            && !UserConfig.getInstance(currentAccount).isPremium()
             && listView.isLossy();
     }
 
@@ -1929,11 +1940,10 @@ public class RichEditor extends BaseFragment implements NotificationCenter.Notif
     }
 
     private void showConversionSheet() {
-        openConversionSheet(getContext(), listView::convertToSimple, () -> {
-            if (!UserConfig.getInstance(currentAccount).isPremium()) {
-                showDialog(new PremiumFeatureBottomSheet(this, PremiumPreviewFragment.PREMIUM_FEATURE_RICH_EDITOR, true));
-            }
-        }, getResourceProvider());
+        final Runnable openPremium = UserConfig.getInstance(currentAccount).isPremium() ? null : () -> {
+            showDialog(new PremiumFeatureBottomSheet(this, PremiumPreviewFragment.PREMIUM_FEATURE_RICH_EDITOR, true));
+        };
+        openConversionSheet(getContext(), listView::convertToSimple, openPremium, getResourceProvider());
     }
 
     private void openLocationPicker(BlockRow row) {
@@ -2001,6 +2011,24 @@ public class RichEditor extends BaseFragment implements NotificationCenter.Notif
         if (listView.hasPendingUploads()) return;
         if (!listView.isWithinLimits()) { updateSendButtonEnabled(); return; }
         if (!MessagesController.getInstance(currentAccount).richEditorAllowed()) {
+            if (editingMessageObject != null) {
+                final CharSequence simple = AndroidUtilities.getTrimmedString(listView.toSimpleMessage());
+                if (TextUtils.isEmpty(simple)) {
+                    return;
+                }
+                final CharSequence[] msg = new CharSequence[]{ new SpannableStringBuilder(simple) };
+                final ArrayList<TLRPC.MessageEntity> entities = MediaDataController.getInstance(currentAccount).getEntities(msg, true, false);
+                editingMessageObject.editingMessage = msg[0];
+                editingMessageObject.editingMessageEntities = entities;
+                editingMessageObject.editingMessageSearchWebPage = false;
+                sent = true;
+                if (onSentCallback != null) {
+                    onSentCallback.run();
+                }
+                SendMessagesHelper.getInstance(currentAccount).editMessage(editingMessageObject, null, null, null, null, null, null, false, editingMessageObject.hasMediaSpoilers(), null);
+                finishFragment();
+                return;
+            }
             final ChatActivityEnterView enterView = chatActivity.getChatActivityEnterView();
             if (enterView == null) return;
             sent = true;
@@ -2027,6 +2055,7 @@ public class RichEditor extends BaseFragment implements NotificationCenter.Notif
         final ArrayList<TL_iv.PageBlock> blocks = sendBlocks;
         final Runnable doSend = () -> {
             if (editing != null) {
+                final boolean rtl = editing.messageOwner != null && editing.messageOwner.rich_message != null && editing.messageOwner.rich_message.rtl;
                 SendMessagesHelper.prepareEditingArticle(
                     AccountInstance.getInstance(currentAccount),
                     editing,
@@ -2034,7 +2063,7 @@ public class RichEditor extends BaseFragment implements NotificationCenter.Notif
                     sendPhotos,
                     sendDocs,
                     sendUsers,
-                    false,
+                    rtl,
                     chatActivity
                 );
             } else {
@@ -2205,7 +2234,7 @@ public class RichEditor extends BaseFragment implements NotificationCenter.Notif
     private boolean persistDraft() {
         if (chatActivity == null) return false;
         if (editingMessageObject != null) return false;
-        if (!listView.canUndo()) return false;
+        if (!listView.canUndo() && !forcePersistDraft) return false;
         TL_iv.RichMessage rich = sent ? null : listView.buildDraftRichMessage();
         if (rich == null && onClearedCallback != null) {
             onClearedCallback.run();
@@ -2624,26 +2653,41 @@ public class RichEditor extends BaseFragment implements NotificationCenter.Notif
         ThemeBind.textColor(textView, Theme.key_windowBackgroundWhiteBlackText, resourcesProvider);
         layout.addView(textView, LayoutHelper.createLinear(LayoutHelper.MATCH_PARENT, LayoutHelper.WRAP_CONTENT, Gravity.CENTER_HORIZONTAL | Gravity.TOP, 25, 11, 25, 0));
 
-        final ButtonWithCounterView button1 = new ButtonWithCounterView(context, resourcesProvider).setRound();
-        button1.setText(getString(R.string.ArticleConversionSubscribe));
-        layout.addView(button1, LayoutHelper.createLinear(LayoutHelper.MATCH_PARENT, 48, Gravity.CENTER_HORIZONTAL | Gravity.TOP, 14, 31, 14, 0));
+        if (openPremium != null) {
+            final ButtonWithCounterView button1 = new ButtonWithCounterView(context, resourcesProvider).setRound();
+            button1.setText(getString(R.string.ArticleConversionSubscribe));
+            layout.addView(button1, LayoutHelper.createLinear(LayoutHelper.MATCH_PARENT, 48, Gravity.CENTER_HORIZONTAL | Gravity.TOP, 14, 31, 14, 0));
 
-        final ButtonWithCounterView button2 = new ButtonWithCounterView(context, false, resourcesProvider).setRound();
-        button2.setText(getString(R.string.ArticleConversionConvert));
-        layout.addView(button2, LayoutHelper.createLinear(LayoutHelper.MATCH_PARENT, 48, Gravity.CENTER_HORIZONTAL | Gravity.TOP, 14, 2, 14, 6));
+            final ButtonWithCounterView button2 = new ButtonWithCounterView(context, false, resourcesProvider).setRound();
+            button2.setText(getString(R.string.ArticleConversionConvert));
+            layout.addView(button2, LayoutHelper.createLinear(LayoutHelper.MATCH_PARENT, 48, Gravity.CENTER_HORIZONTAL | Gravity.TOP, 14, 2, 14, 6));
 
-        final BottomSheet sheet = b.show();
+            final BottomSheet sheet = b.show();
 
-        button1.setOnClickListener(v -> {
-            sheet.dismiss();
-            openPremium.run();
-        });
-        button2.setOnClickListener(v -> {
-            sheet.dismiss();
-            convert.run();
-        });
+            button1.setOnClickListener(v -> {
+                sheet.dismiss();
+                openPremium.run();
+            });
+            button2.setOnClickListener(v -> {
+                sheet.dismiss();
+                convert.run();
+            });
 
-        return sheet;
+            return sheet;
+        } else {
+            final ButtonWithCounterView button2 = new ButtonWithCounterView(context, resourcesProvider).setRound();
+            button2.setText(getString(R.string.ArticleConversionConvert));
+            layout.addView(button2, LayoutHelper.createLinear(LayoutHelper.MATCH_PARENT, 48, Gravity.CENTER_HORIZONTAL | Gravity.TOP, 14, 24, 14, 10));
+
+            final BottomSheet sheet = b.show();
+
+            button2.setOnClickListener(v -> {
+                sheet.dismiss();
+                convert.run();
+            });
+
+            return sheet;
+        }
     }
 
     private int lastWhiteColor, lastSelectorColor, lastSendColor;

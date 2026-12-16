@@ -274,6 +274,12 @@ void Connection::onReceivedData(NativeByteBuffer *buffer) {
 }
 
 void Connection::connect() {
+    if (ConnectionsManager::getInstance(currentDatacenter->instanceNum).engineMode) {
+        // Engine mode carries every session in the engine (ConnectionsManagerEngine.cpp): a tgnet socket here is a
+        // path that missed its engineMode guard.
+        if (LOGS_ENABLED) DEBUG_E("connection(%p, account%u, dc%u, type %d) not opened in engine mode", this, currentDatacenter->instanceNum, currentDatacenter->getDatacenterId(), connectionType);
+        return;
+    }
     if (waitForReconnectTimer) {
         return;
     }
@@ -294,6 +300,9 @@ void Connection::connect() {
     } else if (strategy == USE_IPV4_IPV6_RANDOM) {
         if (ConnectionsManager::getInstance(currentDatacenter->instanceNum).lastProtocolUsefullData) {
             ipv6 = ConnectionsManager::getInstance(currentDatacenter->instanceNum).lastProtocolIsIpv6 ? TcpAddressFlagIpv6 : 0;
+        } else if (connectionType == ConnectionTypeGeneric && failedConnectionCount > 0) {
+            ipv6 = ConnectionsManager::getInstance(currentDatacenter->instanceNum).lastProtocolIsIpv6 ? 0 : TcpAddressFlagIpv6;
+            ConnectionsManager::getInstance(currentDatacenter->instanceNum).lastProtocolIsIpv6 = ipv6 != 0;
         } else {
             uint8_t value;
             RAND_bytes(&value, 1);

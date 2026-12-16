@@ -84,6 +84,7 @@ import org.telegram.messenger.BuildVars;
 import org.telegram.messenger.DispatchQueue;
 import org.telegram.messenger.FileLoader;
 import org.telegram.messenger.FileLog;
+import org.telegram.messenger.FilePathDatabase;
 import org.telegram.messenger.FourierTransform;
 import org.telegram.messenger.MessageObject;
 import org.telegram.messenger.MessagesController;
@@ -116,6 +117,16 @@ import top.nkbe.niagram.config.NyaConfig;
 @SuppressLint("NewApi")
 @OptIn(markerClass = UnstableApi.class)
 public class VideoPlayer implements Player.Listener, VideoListener, AnalyticsListener, NotificationCenter.NotificationCenterDelegate {
+
+    /**
+     * Since media3 1.11 the playback loop is scheduled dynamically and, for audio, runs only when
+     * the AudioTrack needs data, so getCurrentPosition() advances in coarse steps.
+     * Progress bars poll the position every frame, so they need the loop on a fixed interval.
+     */
+    public static ExoPlayer.Builder withSteadyPositionUpdates(ExoPlayer.Builder builder) {
+        return builder.experimentalSetDynamicSchedulingEnabled(false);
+    }
+
 
     private static int lastPlayerId = 0;
     public final int playerId = lastPlayerId++;
@@ -184,6 +195,7 @@ public class VideoPlayer implements Player.Listener, VideoListener, AnalyticsLis
 
     private ArrayList<Quality> videoQualities;
     private Quality videoQualityToSelect;
+    private VideoUri currentQualityUri;
     private ArrayList<VideoUri> manifestUris;
     private Uri videoUri, audioUri;
     private String videoType, audioType;
@@ -271,6 +283,7 @@ public class VideoPlayer implements Player.Listener, VideoListener, AnalyticsLis
             ExoPlayer.Builder builder = new ExoPlayer.Builder(ApplicationLoader.applicationContext).setRenderersFactory(factory)
                     .setTrackSelector(trackSelector)
                     .setLoadControl(loadControl);
+            withSteadyPositionUpdates(builder);
             if (looper != null) {
                 builder.setLooper(looper);
             }
@@ -295,10 +308,10 @@ public class VideoPlayer implements Player.Listener, VideoListener, AnalyticsLis
         }
         if (mixedAudio) {
             if (audioPlayer == null) {
-                audioPlayer = new ExoPlayer.Builder(ApplicationLoader.applicationContext)
+                audioPlayer = withSteadyPositionUpdates(new ExoPlayer.Builder(ApplicationLoader.applicationContext)
                         .setRenderersFactory(new DefaultRenderersFactory(ApplicationLoader.applicationContext).setExtensionRendererMode(getPlayerExtensionRendererMode()))
                         .setTrackSelector(trackSelector)
-                        .setLoadControl(loadControl).build();
+                        .setLoadControl(loadControl)).build();
                 audioPlayer.setAudioAttributes(new AudioAttributes.Builder()
                     .setUsage(C.USAGE_MEDIA)
                     .setContentType(C.AUDIO_CONTENT_TYPE_MUSIC)
@@ -321,6 +334,7 @@ public class VideoPlayer implements Player.Listener, VideoListener, AnalyticsLis
     public void preparePlayerLoop(Uri videoUri, String videoType, Uri audioUri, String audioType) {
         this.videoQualities = null;
         this.videoQualityToSelect = null;
+        this.currentQualityUri = null;
         this.videoUri = videoUri;
         this.audioUri = audioUri;
         this.videoType = videoType;
@@ -360,6 +374,7 @@ public class VideoPlayer implements Player.Listener, VideoListener, AnalyticsLis
     }
 
     private MediaSource mediaSourceFromUri(VideoUri videoUri, String type) {
+        currentQualityUri = videoUri;
         return mediaSourceFromUri(videoUri.uri, videoUri.fileVideoOffset, type);
     }
 
@@ -396,6 +411,7 @@ public class VideoPlayer implements Player.Listener, VideoListener, AnalyticsLis
     public void preparePlayer(Uri uri, String type, int priority, long videoByteOffset) {
         this.videoQualities = null;
         this.videoQualityToSelect = null;
+        this.currentQualityUri = null;
         this.videoUri = uri;
         this.videoType = type;
         this.audioUri = null;
@@ -418,6 +434,7 @@ public class VideoPlayer implements Player.Listener, VideoListener, AnalyticsLis
     public void preparePlayer(ArrayList<Quality> qualities, Quality select) {
         this.videoQualities = qualities;
         this.videoQualityToSelect = select;
+        this.currentQualityUri = null;
         this.videoUri = null;
         this.videoType = "hls";
         this.audioUri = null;
@@ -445,15 +462,25 @@ public class VideoPlayer implements Player.Listener, VideoListener, AnalyticsLis
         if (v == 0) { // Auto
             return null;
         }
+        final boolean preferH264 = NyaConfig.INSTANCE.getPreferH264Video().Bool();
         if (v == 1) { // Original (原画)
             for (Quality q : qualities) {
                 if (q.original) return q;
             }
             return qualities.get(0);
         }
+        ArrayList<Quality> candidates = qualities;
+        if (preferH264 && hasAnyH264Quality(qualities)) {
+            candidates = new ArrayList<>();
+            for (Quality q : qualities) {
+                if (hasH264Uri(q)) {
+                    candidates.add(q);
+                }
+            }
+        }
         if (v == 2) { // High Quality (高画质 / 1080p+)
             Quality best = null;
-            for (Quality q : qualities) {
+            for (Quality q : candidates) {
                 if (q.p() >= 1080) {
                     if (best == null || q.p() > best.p()) {
                         best = q;
@@ -461,7 +488,7 @@ public class VideoPlayer implements Player.Listener, VideoListener, AnalyticsLis
                 }
             }
             if (best != null) return best;
-            for (Quality q : qualities) {
+            for (Quality q : candidates) {
                 if (best == null || q.p() > best.p()) {
                     best = q;
                 }
@@ -471,7 +498,7 @@ public class VideoPlayer implements Player.Listener, VideoListener, AnalyticsLis
         if (v == 3) { // Medium Quality (中画质 / 720p)
             Quality closest = null;
             int minDiff = Integer.MAX_VALUE;
-            for (Quality q : qualities) {
+            for (Quality q : candidates) {
                 int diff = Math.abs(q.p() - 720);
                 if (diff < minDiff) {
                     minDiff = diff;
@@ -482,7 +509,7 @@ public class VideoPlayer implements Player.Listener, VideoListener, AnalyticsLis
         }
         if (v == 4) { // Low Quality (低画质 / 480p)
             Quality lowest = null;
-            for (Quality q : qualities) {
+            for (Quality q : candidates) {
                 if (lowest == null || q.p() < lowest.p()) {
                     lowest = q;
                 }
@@ -653,6 +680,9 @@ public class VideoPlayer implements Player.Listener, VideoListener, AnalyticsLis
 
     public TLRPC.Document getCurrentDocument() {
         if (player == null) return null;
+        if (!currentStreamIsHls && currentQualityUri != null && currentQualityUri.document != null) {
+            return currentQualityUri.document;
+        }
         final Format format = player.getVideoFormat();
         if (format == null || format.documentId == 0)
             return null;
@@ -684,8 +714,12 @@ public class VideoPlayer implements Player.Listener, VideoListener, AnalyticsLis
                 if (format == null) return -1;
                 for (int j = 0; j < getQualitiesCount(); ++j) {
                     final Quality q = getQuality(j);
-                    if (!q.original && format.width == q.width && format.height == q.height && format.bitrate == (int) Math.floor(q.uris.get(0).bitrate * 8)) {
-                        return j;
+                    if (!q.original && format.width == q.width && format.height == q.height) {
+                        for (VideoUri u : q.uris) {
+                            if (format.bitrate == (int) Math.floor(u.bitrate * 8)) {
+                                return j;
+                            }
+                        }
                     }
                 }
 
@@ -800,11 +834,12 @@ public class VideoPlayer implements Player.Listener, VideoListener, AnalyticsLis
 
         boolean reset = false;
 
+        final boolean preferH264 = NyaConfig.INSTANCE.getPreferH264Video().Bool();
         videoQualityToSelect = quality;
         if (quality == null) { // AUTO
-            final Uri hlsManifest = makeManifest(videoQualities);
+            final Uri hlsManifest = makeManifest(videoQualities, preferH264);
             final Quality original = getOriginalQuality();
-            if (original != null && original.uris.size() == 1 && original.uris.get(0).isCached()) {
+            if (original != null && original.uris.size() == 1 && original.uris.get(0).isCached() && (!preferH264 || isH264Codec(original.uris.get(0).codec) || hlsManifest == null)) {
                 currentStreamIsHls = false;
                 autoIsOriginal = true;
                 quality = original;
@@ -816,11 +851,20 @@ public class VideoPlayer implements Player.Listener, VideoListener, AnalyticsLis
                 trackSelector.setParameters(trackSelector.getParameters().buildUpon().clearOverrides().build());
                 if (!currentStreamIsHls) {
                     currentStreamIsHls = true;
+                    currentQualityUri = null;
                     player.setMediaSource(mediaSourceFromUri(hlsManifest, 0, "hls"), false);
                     reset = true;
                 }
             } else {
-                quality = getHighestQuality(true);
+                if (preferH264 && videoQualities != null) {
+                    for (int i = 0; i < videoQualities.size(); ++i) {
+                        final Quality q = videoQualities.get(i);
+                        if (q != null && hasH264Uri(q) && (quality == null || quality.width * quality.height < q.width * q.height)) {
+                            quality = q;
+                        }
+                    }
+                }
+                if (quality == null) quality = getHighestQuality(true);
                 if (quality == null) quality = getHighestQuality(false);
                 if (quality == null || quality.uris.isEmpty()) return;
                 currentStreamIsHls = false;
@@ -832,9 +876,10 @@ public class VideoPlayer implements Player.Listener, VideoListener, AnalyticsLis
         } else {
             autoIsOriginal = false;
             if (quality.uris.isEmpty()) return;
+            final boolean filterManifestH264 = preferH264 && hasH264Uri(quality);
             Uri hlsManifest = null;
             if (quality.uris.size() > 1) {
-                hlsManifest = makeManifest(videoQualities);
+                hlsManifest = makeManifest(videoQualities, filterManifestH264);
             }
             if (hlsManifest == null || quality.uris.size() == 1 || trackSelector.getCurrentMappedTrackInfo() == null) {
                 currentStreamIsHls = false;
@@ -843,11 +888,13 @@ public class VideoPlayer implements Player.Listener, VideoListener, AnalyticsLis
             } else {
                 if (!currentStreamIsHls) {
                     currentStreamIsHls = true;
+                    currentQualityUri = null;
                     player.setMediaSource(mediaSourceFromUri(hlsManifest, 0, "hls"), false);
                     reset = true;
                 }
                 TrackSelectionParameters.Builder selector = trackSelector.getParameters().buildUpon().clearOverrides();
                 for (VideoUri uri : quality.uris) {
+                    if (filterManifestH264 && !isH264Codec(uri.codec)) continue;
                     TrackSelectionOverride override = getQualityTrackSelection(uri);
                     if (override == null) continue;
                     selector.addOverride(override);
@@ -890,7 +937,7 @@ public class VideoPlayer implements Player.Listener, VideoListener, AnalyticsLis
         if (original != null) {
             documents.add(original);
         }
-        if (!MessagesController.getInstance(currentAccount).videoIgnoreAltDocuments && alt_documents != null) {
+        if (!MessagesController.getInstance(currentAccount).config.videoIgnoreAltDocuments.get() && alt_documents != null) {
             documents.addAll(alt_documents);
         }
 
@@ -921,7 +968,7 @@ public class VideoPlayer implements Player.Listener, VideoListener, AnalyticsLis
                 ) {
                     continue;
                 }
-                VideoUri q = VideoUri.of(currentAccount, document, manifests.get(document.id), reference, useFileDatabaseQueue);
+                VideoUri q = VideoUri.of(currentAccount, document, manifests.get(document.id), reference, useFileDatabaseQueue, false);
                 if (q.width <= 0 || q.height <= 0) {
                     continue;
                 }
@@ -957,7 +1004,25 @@ public class VideoPlayer implements Player.Listener, VideoListener, AnalyticsLis
         else
             qualities.addAll(filtered);
 
-        return Quality.group(qualities);
+        for (int i = 0; i < qualities.size(); ++i) {
+            qualities.get(i).updateCached(useFileDatabaseQueue);
+        }
+
+        ArrayList<Quality> grouped = Quality.group(qualities);
+        if (NyaConfig.INSTANCE.getPreferH264Video().Bool()) {
+            for (int i = 0; i < grouped.size(); ++i) {
+                Quality q = grouped.get(i);
+                if (q.uris.size() > 1 && hasH264Uri(q)) {
+                    for (int j = 0; j < q.uris.size(); ++j) {
+                        if (!isH264Codec(q.uris.get(j).codec)) {
+                            q.uris.remove(j);
+                            j--;
+                        }
+                    }
+                }
+            }
+        }
+        return grouped;
     }
 
     public static ArrayList<Quality> getQualities(int currentAccount, TLRPC.MessageMedia media, boolean useFileDatabaseQueue) {
@@ -981,6 +1046,15 @@ public class VideoPlayer implements Player.Listener, VideoListener, AnalyticsLis
     }
 
     public static VideoUri getQualityForThumb(ArrayList<Quality> qualities) {
+        final boolean preferH264 = NyaConfig.INSTANCE.getPreferH264Video().Bool();
+        if (preferH264) {
+            for (final Quality q : qualities) {
+                for (final VideoUri v : q.uris) {
+                    if (v.isCached() && isH264Codec(v.codec))
+                        return v;
+                }
+            }
+        }
         for (final Quality q : qualities) {
             for (final VideoUri v : q.uris) {
                 if (v.isCached())
@@ -990,6 +1064,27 @@ public class VideoPlayer implements Player.Listener, VideoListener, AnalyticsLis
 
         final int MAX_SIZE = 900;
         VideoUri uri = null;
+        if (preferH264) {
+            for (final Quality q : qualities) {
+                for (final VideoUri v : q.uris) {
+                    if (!v.original && isH264Codec(v.codec) && (uri == null || uri.width * uri.height > v.width * v.height || v.bitrate < uri.bitrate) && v.width <= MAX_SIZE && v.height <= MAX_SIZE) {
+                        uri = v;
+                    }
+                }
+            }
+            if (uri == null) {
+                for (final Quality q : qualities) {
+                    for (final VideoUri v : q.uris) {
+                        if (isH264Codec(v.codec) && (uri == null || uri.width * uri.height > v.width * v.height || v.bitrate < uri.bitrate)) {
+                            uri = v;
+                        }
+                    }
+                }
+            }
+            if (uri != null) {
+                return uri;
+            }
+        }
         for (final Quality q : qualities) {
             for (final VideoUri v : q.uris) {
                 if (!v.original && (uri == null || uri.width * uri.height > v.width * v.height || v.bitrate < uri.bitrate) && v.width <= MAX_SIZE && v.height <= MAX_SIZE) {
@@ -1023,14 +1118,34 @@ public class VideoPlayer implements Player.Listener, VideoListener, AnalyticsLis
         if (defaultQuality != null) {
             return defaultQuality.getDownloadUri();
         }
+        final boolean preferH264 = NyaConfig.INSTANCE.getPreferH264Video().Bool();
+        final boolean hasH264 = preferH264 && hasAnyH264Quality(qualities);
         for (final Quality q : qualities) {
             for (final VideoUri v : q.uris) {
-                if (v.original && (v.isCached() || NyaConfig.INSTANCE.getPreferOriginalQuality().Bool() || NyaConfig.INSTANCE.getDefaultHlsVideoQuality().Int() == 1))
+                if (v.original && ((v.isCached() && (!hasH264 || isH264Codec(v.codec))) || NyaConfig.INSTANCE.getPreferOriginalQuality().Bool() || NyaConfig.INSTANCE.getDefaultHlsVideoQuality().Int() == 1))
                     return v;
             }
         }
 
         VideoUri uri = null;
+        if (hasH264) {
+            for (final Quality q : qualities) {
+                for (final VideoUri v : q.uris) {
+                    if (!v.original && isH264Codec(v.codec) && VideoPlayer.supportsHardwareDecoder(v.codec) && (uri == null || v.width * v.height > uri.width * uri.height || v.width * v.height == uri.width * uri.height && v.bitrate < uri.bitrate)) {
+                        uri = v;
+                    }
+                }
+            }
+            if (uri == null) {
+                for (final Quality q : qualities) {
+                    for (final VideoUri v : q.uris) {
+                        if (isH264Codec(v.codec) && (uri == null || v.width * v.height > uri.width * uri.height || v.width * v.height == uri.width * uri.height && v.bitrate < uri.bitrate)) {
+                            uri = v;
+                        }
+                    }
+                }
+            }
+        }
         if (uri == null) {
             for (final Quality q : qualities) {
                 for (final VideoUri v : q.uris) {
@@ -1050,6 +1165,30 @@ public class VideoPlayer implements Player.Listener, VideoListener, AnalyticsLis
             }
         }
         return uri;
+    }
+
+    public static boolean isH264Codec(String codec) {
+        return "avc".equalsIgnoreCase(codec) || "h264".equalsIgnoreCase(codec);
+    }
+
+    private static boolean hasH264Uri(Quality quality) {
+        if (quality == null) return false;
+        for (int i = 0; i < quality.uris.size(); ++i) {
+            if (isH264Codec(quality.uris.get(i).codec)) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    private static boolean hasAnyH264Quality(ArrayList<Quality> qualities) {
+        if (qualities == null) return false;
+        for (int i = 0; i < qualities.size(); ++i) {
+            if (hasH264Uri(qualities.get(i))) {
+                return true;
+            }
+        }
+        return false;
     }
 
     public static String toMime(String codec) {
@@ -1186,6 +1325,23 @@ public class VideoPlayer implements Player.Listener, VideoListener, AnalyticsLis
     }
 
     public Uri makeManifest(ArrayList<Quality> qualities) {
+        return makeManifest(qualities, NyaConfig.INSTANCE.getPreferH264Video().Bool());
+    }
+
+    private Uri makeManifest(ArrayList<Quality> qualities, boolean preferH264) {
+        if (qualities == null) return null;
+        boolean onlyH264 = false;
+        if (preferH264) {
+            for (Quality q : qualities) {
+                for (VideoUri v : q.uris) {
+                    if (v.m3u8uri != null && isH264Codec(v.codec)) {
+                        onlyH264 = true;
+                        break;
+                    }
+                }
+                if (onlyH264) break;
+            }
+        }
         final StringBuilder sb = new StringBuilder();
         sb.append("#EXTM3U\n");
         sb.append("#EXT-X-VERSION:6\n");
@@ -1195,6 +1351,9 @@ public class VideoPlayer implements Player.Listener, VideoListener, AnalyticsLis
         ArrayList<String> streams = new ArrayList<>();
         for (Quality q : qualities) {
             for (VideoUri v : q.uris) {
+                if (onlyH264 && !isH264Codec(v.codec)) {
+                    continue;
+                }
                 mediaDataSourceFactory.putDocumentUri(v.docId, v.uri);
                 mediaDataSourceFactory.putDocumentUri(v.manifestDocId, v.m3u8uri);
                 if (v.m3u8uri != null) {
@@ -1324,28 +1483,41 @@ public class VideoPlayer implements Player.Listener, VideoListener, AnalyticsLis
         }
 
         public TLRPC.Document getDownloadDocument() {
-            if (uris.isEmpty()) return null;
-            for (VideoUri uri : uris) {
-                if (uri.isCached())
-                    return uri.document;
-            }
-            long min_size = Long.MAX_VALUE;
-            VideoUri selected_uri = null;
-            for (int i = 0; i < uris.size(); ++i) {
-                VideoUri uri = uris.get(i);
-                if (uri.size < min_size && supportsHardwareDecoder(uri.codec)) {
-                    min_size = uri.size;
-                    selected_uri = uri;
-                }
-            }
-            if (selected_uri != null) {
-                return selected_uri.document;
-            }
-            return uris.get(0).document;
+            VideoUri uri = getDownloadUri();
+            return uri != null ? uri.document : null;
         }
 
         public VideoUri getDownloadUri() {
             if (uris.isEmpty()) return null;
+            if (NyaConfig.INSTANCE.getPreferH264Video().Bool()) {
+                for (VideoUri uri : uris) {
+                    if (uri.isCached() && isH264Codec(uri.codec))
+                        return uri;
+                }
+                long minH264HwSize = Long.MAX_VALUE;
+                VideoUri selectedH264HwUri = null;
+                long minH264Size = Long.MAX_VALUE;
+                VideoUri selectedH264Uri = null;
+                for (int i = 0; i < uris.size(); ++i) {
+                    VideoUri uri = uris.get(i);
+                    if (isH264Codec(uri.codec)) {
+                        if (uri.size < minH264HwSize && supportsHardwareDecoder(uri.codec)) {
+                            minH264HwSize = uri.size;
+                            selectedH264HwUri = uri;
+                        }
+                        if (uri.size < minH264Size) {
+                            minH264Size = uri.size;
+                            selectedH264Uri = uri;
+                        }
+                    }
+                }
+                if (selectedH264HwUri != null) {
+                    return selectedH264HwUri;
+                }
+                if (selectedH264Uri != null) {
+                    return selectedH264Uri;
+                }
+            }
             for (VideoUri uri : uris) {
                 if (uri.isCached())
                     return uri;
@@ -1390,22 +1562,22 @@ public class VideoPlayer implements Player.Listener, VideoListener, AnalyticsLis
         public void updateCached(boolean useFileDatabaseQueue) {
             if (!isCached() && document != null) {
                 File file = FileLoader.getInstance(currentAccount).getPathToAttach(document, null, false, useFileDatabaseQueue);
-                if (file != null && file.exists()) {
+                if (FilePathDatabase.fileExists(file)) {
                     this.uri = Uri.fromFile(file);
                 } else {
                     file = FileLoader.getInstance(currentAccount).getPathToAttach(document, null, true, useFileDatabaseQueue);
-                    if (file != null && file.exists()) {
+                    if (FilePathDatabase.fileExists(file)) {
                         this.uri = Uri.fromFile(file);
                     }
                 }
             }
             if (!isManifestCached() && manifestDocument != null) {
                 File file = FileLoader.getInstance(currentAccount).getPathToAttach(manifestDocument, null, false, useFileDatabaseQueue);
-                if (file != null && file.exists()) {
+                if (FilePathDatabase.fileExists(file)) {
                     this.m3u8uri = Uri.fromFile(file);
                 } else {
                     file = FileLoader.getInstance(currentAccount).getPathToAttach(manifestDocument, null, true, useFileDatabaseQueue);
-                    if (file != null && file.exists()) {
+                    if (FilePathDatabase.fileExists(file)) {
                         this.m3u8uri = Uri.fromFile(file);
                     }
                 }
@@ -1435,6 +1607,10 @@ public class VideoPlayer implements Player.Listener, VideoListener, AnalyticsLis
         }
 
         public static VideoUri of(int currentAccount, TLRPC.Document document, TLRPC.Document manifest, int reference, boolean useFileDatabaseQueue) throws UnsupportedEncodingException {
+            return of(currentAccount, document, manifest, reference, useFileDatabaseQueue, true);
+        }
+
+        public static VideoUri of(int currentAccount, TLRPC.Document document, TLRPC.Document manifest, int reference, boolean useFileDatabaseQueue, boolean checkCached) throws UnsupportedEncodingException {
             final VideoUri videoUri = new VideoUri();
             TLRPC.TL_documentAttributeVideo attributeVideo = null;
             for (int i = 0; i < document.attributes.size(); ++i) {
@@ -1454,15 +1630,6 @@ public class VideoPlayer implements Player.Listener, VideoListener, AnalyticsLis
                 videoUri.manifestDocument = manifest;
                 videoUri.manifestDocId = manifest.id;
                 videoUri.m3u8uri = getUri(currentAccount, manifest, reference);
-                File file = FileLoader.getInstance(currentAccount).getPathToAttach(manifest, null, false, useFileDatabaseQueue);
-                if (file != null && file.exists()) {
-                    videoUri.m3u8uri = Uri.fromFile(file);
-                } else {
-                    file = FileLoader.getInstance(currentAccount).getPathToAttach(manifest, null, true, useFileDatabaseQueue);
-                    if (file != null && file.exists()) {
-                        videoUri.m3u8uri = Uri.fromFile(file);
-                    }
-                }
             }
 
             videoUri.codec = codec;
@@ -1475,14 +1642,8 @@ public class VideoPlayer implements Player.Listener, VideoListener, AnalyticsLis
                 videoUri.bitrate = videoUri.size / videoUri.duration;
             }
 
-            File file = FileLoader.getInstance(currentAccount).getPathToAttach(document, null, false, useFileDatabaseQueue);
-            if (file != null && file.exists()) {
-                videoUri.uri = Uri.fromFile(file);
-            } else {
-                file = FileLoader.getInstance(currentAccount).getPathToAttach(document, null, true, useFileDatabaseQueue);
-                if (file != null && file.exists()) {
-                    videoUri.uri = Uri.fromFile(file);
-                }
+            if (checkCached) {
+                videoUri.updateCached(useFileDatabaseQueue);
             }
 
             return videoUri;
@@ -1722,6 +1883,14 @@ public class VideoPlayer implements Player.Listener, VideoListener, AnalyticsLis
 
     public void seekTo(long positionMs) {
         seekTo(positionMs, false);
+    }
+
+    /**
+     * The video can be seeked in. Not a fragmented MP4 without an index, for one: the player can only start it over,
+     * a seek to anywhere lands on its beginning.
+     */
+    public boolean isSeekable() {
+        return player != null && player.isCurrentMediaItemSeekable();
     }
 
     public void seekTo(long positionMs, boolean fast) {

@@ -1,5 +1,6 @@
 package top.nkbe.niagram.filters;
 
+import android.content.ComponentCallbacks2;
 import android.text.TextUtils;
 
 import androidx.collection.LruCache;
@@ -7,6 +8,7 @@ import androidx.collection.LruCache;
 import com.google.gson.Gson;
 import com.google.gson.annotations.Expose;
 
+import org.telegram.messenger.ChatObject;
 import org.telegram.messenger.Emoji;
 import org.telegram.messenger.FileLog;
 import org.telegram.messenger.MessageObject;
@@ -31,6 +33,7 @@ import top.nkbe.niagram.config.NyaConfig;
 public class AyuFilter {
     private static final Object cacheLock = new Object();
     private static final int PER_DIALOG_CACHE_LIMIT = 1000;
+    private static final int MAX_CACHED_DIALOGS = 64;
     private static final ConcurrentHashMap<Long, LruCache<Integer, Boolean>> filteredCache = new ConcurrentHashMap<>();
     private static volatile ArrayList<FilterModel> filterModels;
     private static volatile ArrayList<ChatFilterEntry> chatFilterEntries;
@@ -175,6 +178,14 @@ public class AyuFilter {
         }
     }
 
+    public static void trimMemory(int level) {
+        if (level >= ComponentCallbacks2.TRIM_MEMORY_UI_HIDDEN
+                || level == ComponentCallbacks2.TRIM_MEMORY_RUNNING_LOW
+                || level == ComponentCallbacks2.TRIM_MEMORY_RUNNING_CRITICAL) {
+            invalidateFilteredCache();
+        }
+    }
+
     private static boolean isFilteredInternal(CharSequence text, long dialogId) {
         if (chatFilterEntries != null) {
             for (var entry : chatFilterEntries) {
@@ -239,6 +250,9 @@ public class AyuFilter {
             return false;
         }
 
+        if (!filteredCache.containsKey(dialogId) && filteredCache.size() >= MAX_CACHED_DIALOGS) {
+            filteredCache.clear();
+        }
         LruCache<Integer, Boolean> dialogCache = filteredCache.computeIfAbsent(dialogId, k -> new LruCache<>(PER_DIALOG_CACHE_LIMIT));
         Boolean result;
 
@@ -506,6 +520,63 @@ public class AyuFilter {
 
     public static boolean isForwardedFromBlocked(int account, MessageObject message) {
         return message != null && isForwardedFromBlocked(account, message.messageOwner);
+    }
+
+    public static boolean isBlockedSender(int account, long senderId) {
+        if (!NyaConfig.ignoreBlocked.Bool() || senderId == 0) {
+            return false;
+        }
+        if (senderId < 0L && getBlockedChannels().contains(senderId)) {
+            return true;
+        }
+        if (senderId > 0L && getCustomFilteredUsers().contains(senderId)) {
+            return true;
+        }
+        return MessagesController.getInstance(account).blockePeers.indexOfKey(senderId) >= 0;
+    }
+
+    public static boolean isMessageHiddenByFlags(
+            boolean ownerHidden,
+            boolean forwardedFromBlocked,
+            boolean replyForwardedFromBlocked,
+            boolean ignoreBlockedGroupCheck,
+            boolean senderBlocked,
+            boolean replySenderBlocked,
+            boolean regexFiltered
+    ) {
+        if (ownerHidden || forwardedFromBlocked || replyForwardedFromBlocked) {
+            return true;
+        }
+        if (ignoreBlockedGroupCheck && (senderBlocked || replySenderBlocked)) {
+            return true;
+        }
+        return regexFiltered;
+    }
+
+    public static boolean shouldHideMessage(
+            int account,
+            MessageObject msg,
+            TLRPC.Chat currentChat,
+            MessageObject.GroupedMessages group
+    ) {
+        if (msg == null) {
+            return true;
+        }
+        boolean ownerHidden = msg.messageOwner != null && msg.messageOwner.hide;
+        boolean forwardedFromBlocked = isForwardedFromBlocked(account, msg);
+        boolean replyForwardedFromBlocked = msg.replyMessageObject != null && isForwardedFromBlocked(account, msg.replyMessageObject);
+        boolean ignoreBlockedGroupCheck = NyaConfig.ignoreBlocked.Bool() && ChatObject.isMegagroup(currentChat);
+        boolean senderBlocked = ignoreBlockedGroupCheck && isBlockedSender(account, msg.getFromChatId());
+        boolean replySenderBlocked = ignoreBlockedGroupCheck && msg.replyMessageObject != null && isBlockedSender(account, msg.replyMessageObject.getFromChatId());
+        return isMessageHiddenByFlags(
+                ownerHidden,
+                forwardedFromBlocked,
+                replyForwardedFromBlocked,
+                ignoreBlockedGroupCheck,
+                senderBlocked,
+                replySenderBlocked,
+                isFiltered(msg, group)
+        );
     }
 
     public static void blockPeer(long dialogId) {

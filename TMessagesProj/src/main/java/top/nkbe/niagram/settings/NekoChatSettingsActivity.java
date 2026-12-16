@@ -17,6 +17,7 @@ import android.view.ViewGroup;
 import android.widget.FrameLayout;
 
 import androidx.annotation.NonNull;
+import androidx.core.graphics.ColorUtils;
 import androidx.recyclerview.widget.ItemTouchHelper;
 import androidx.recyclerview.widget.LinearLayoutManager;
 import androidx.recyclerview.widget.RecyclerView;
@@ -52,6 +53,7 @@ import org.telegram.ui.Components.UndoView;
 import org.telegram.ui.Components.blur3.BlurredBackgroundDrawableViewFactory;
 import org.telegram.ui.Components.blur3.drawable.BlurredBackgroundDrawable;
 import org.telegram.ui.Components.blur3.drawable.color.BlurredBackgroundColorProviderThemed;
+import org.telegram.utils.glass.GlassEngine;
 import org.telegram.utils.glass.source.GlassSource;
 import org.telegram.utils.glass.source.GlassSourceColor;
 import org.telegram.utils.glass.source.GlassSourceWrapped;
@@ -76,6 +78,7 @@ import top.nkbe.niagram.config.cell.ConfigCellTextCheckIcon;
 import top.nkbe.niagram.config.cell.ConfigCellTextInput;
 import top.nkbe.niagram.config.cell.InputAnimationStrengthSeekBar;
 import top.nkbe.niagram.helpers.ChatsHelper;
+import top.nkbe.niagram.helpers.GlassConfigHelper;
 import top.nkbe.niagram.helpers.TranscribeHelper;
 import top.nkbe.niagram.helpers.remote.EmojiHelper;
 import top.nkbe.niagram.ui.PopupBuilder;
@@ -137,11 +140,14 @@ public class NekoChatSettingsActivity extends BaseNekoXSettingsActivity implemen
     private final AbstractConfigCell headerChats = cellGroup.appendCell(new ConfigCellHeader(getString(R.string.Chat)));
     private final AbstractConfigCell hideChatHeaderVerifiedBadgeRow = cellGroup.appendCell(new ConfigCellTextCheck(NyaConfig.INSTANCE.getHideChatHeaderVerifiedBadge()));
     private final AbstractConfigCell hideChatHeaderConnectionStateRow = cellGroup.appendCell(new ConfigCellTextCheck(NyaConfig.INSTANCE.getHideChatHeaderConnectionState()));
+    private final AbstractConfigCell hideChatSearchIconRow = cellGroup.appendCell(new ConfigCellTextCheck(NyaConfig.INSTANCE.getHideChatSearchIcon()));
     private final AbstractConfigCell hideBotSubtitleRow = cellGroup.appendCell(new ConfigCellTextCheck(NyaConfig.INSTANCE.getHideBotSubtitle(), getString(R.string.HideBotSubtitleNotice)));
     private final AbstractConfigCell hideBotInfoRow = cellGroup.appendCell(new ConfigCellTextCheck(NyaConfig.INSTANCE.getHideBotInfo(), getString(R.string.HideBotInfoNotice)));
     private final AbstractConfigCell hideBotInfoMediaRow = cellGroup.appendCell(new ConfigCellTextCheck(NyaConfig.INSTANCE.getHideBotInfoMedia(), getString(R.string.HideBotInfoMediaNotice)));
     private final AbstractConfigCell hideFloatingDateRow = cellGroup.appendCell(new ConfigCellTextCheck(NyaConfig.INSTANCE.getHideFloatingDate()));
     private final AbstractConfigCell hideMessageTimeRow = cellGroup.appendCell(new ConfigCellTextCheck(NyaConfig.INSTANCE.getHideMessageTime()));
+    private final AbstractConfigCell hideMessageViewsRow = cellGroup.appendCell(new ConfigCellTextCheck(NyaConfig.INSTANCE.getHideMessageViews()));
+    private final AbstractConfigCell hideMessageForwardsRow = cellGroup.appendCell(new ConfigCellTextCheck(NyaConfig.INSTANCE.getHideMessageForwards()));
     private final AbstractConfigCell hideMessageStatusToggleRow = cellGroup.appendCell(new ConfigCellTextCheck2("HideMessageStatusGroup", getString(R.string.HideMessageStatusGroup), new ArrayList<>() {{
         add(new ConfigCellCheckBox(NyaConfig.INSTANCE.getHideMessageSentCheck()));
         add(new ConfigCellCheckBox(NyaConfig.INSTANCE.getHideMessageSendStatus()));
@@ -163,7 +169,11 @@ public class NekoChatSettingsActivity extends BaseNekoXSettingsActivity implemen
     private final AbstractConfigCell sendCommentAfterForwardRow = cellGroup.appendCell(new ConfigCellTextCheck(NyaConfig.sendCommentAfterForward));
     private final AbstractConfigCell showForwardTextEditRow = cellGroup.appendCell(new ConfigCellTextCheck(NyaConfig.INSTANCE.getShowForwardTextEdit()));
     private final AbstractConfigCell useChatAttachMediaMenuRow = cellGroup.appendCell(new ConfigCellTextCheck(NyaConfig.useChatAttachMediaMenu, getString(R.string.UseChatAttachEnterMenuNotice)));
-    private final AbstractConfigCell fixLinkPreviewRow = cellGroup.appendCell(new ConfigCellTextCheck(NyaConfig.INSTANCE.getFixLinkPreview(), "x.com -> fixupx.com"));
+    private final AbstractConfigCell embedFixerRow = cellGroup.appendCell(new ConfigCellTextCheck(NyaConfig.INSTANCE.getEmbedFixerEnabled(), getString(R.string.EmbedFixerNotice)));
+    private final AbstractConfigCell embedFixerXRow = cellGroup.appendCell(new ConfigCellTextCheck(NyaConfig.INSTANCE.getEmbedFixerX(), "x.com / twitter.com → fxtwitter.com"));
+    private final AbstractConfigCell embedFixerInstagramRow = cellGroup.appendCell(new ConfigCellTextCheck(NyaConfig.INSTANCE.getEmbedFixerInstagram(), "instagram.com → oginstagram.com"));
+    private final AbstractConfigCell embedFixerPixivRow = cellGroup.appendCell(new ConfigCellTextCheck(NyaConfig.INSTANCE.getEmbedFixerPixiv(), "pixiv.net → phixiv.net"));
+    private final AbstractConfigCell embedFixerRedditRow = cellGroup.appendCell(new ConfigCellTextCheck(NyaConfig.INSTANCE.getEmbedFixerReddit(), getString(R.string.EmbedFixerRedditNotice)));
     private final AbstractConfigCell cleanTrackingParamsRow = cellGroup.appendCell(new ConfigCellTextCheck(NyaConfig.INSTANCE.getCleanTrackingParams(), getString(R.string.CleanTrackingParamsNotice)));
     private final AbstractConfigCell disableLinkPreviewByDefaultRow = cellGroup.appendCell(new ConfigCellTextCheck(NyaConfig.disableLinkPreviewByDefault));
     private final AbstractConfigCell deleteChatForBothSidesRow = cellGroup.appendCell(new ConfigCellTextCheck(NyaConfig.INSTANCE.getDeleteChatForBothSides()));
@@ -174,7 +184,6 @@ public class NekoChatSettingsActivity extends BaseNekoXSettingsActivity implemen
     private final AbstractConfigCell showEditedIconRow = cellGroup.appendCell(new ConfigCellTextCheck(NyaConfig.INSTANCE.getShowEditedIcon()));
     private final AbstractConfigCell customEditedMessageRow = cellGroup.appendCell(new ConfigCellTextInput(null, NyaConfig.INSTANCE.getCustomEditedMessage(), "", null));
     private final AbstractConfigCell dateOfForwardMsgRow = cellGroup.appendCell(new ConfigCellTextCheck(NyaConfig.INSTANCE.getDateOfForwardedMsg()));
-    private final AbstractConfigCell showForwardCountRow = cellGroup.appendCell(new ConfigCellTextCheck(NyaConfig.INSTANCE.getShowForwardCount()));
     private final AbstractConfigCell showVoteCountBeforeVoteRow = cellGroup.appendCell(new ConfigCellTextCheck(NyaConfig.INSTANCE.getShowVoteCountBeforeVote()));
     private final AbstractConfigCell showFullAboutRow = cellGroup.appendCell(new ConfigCellTextCheck(NyaConfig.INSTANCE.getShowFullAbout()));
     private final AbstractConfigCell showGroupMemberJoinDateRow = cellGroup.appendCell(new ConfigCellTextCheck(NyaConfig.INSTANCE.getShowGroupMemberJoinDate(), getString(R.string.ShowGroupMemberJoinDateNotice)));
@@ -230,6 +239,7 @@ public class NekoChatSettingsActivity extends BaseNekoXSettingsActivity implemen
             getString(R.string.DefaultHlsVideoQualityMedium),
             getString(R.string.DefaultHlsVideoQualityLow),
     }, null));
+    private final AbstractConfigCell preferH264VideoRow = cellGroup.appendCell(new ConfigCellTextCheck(NyaConfig.INSTANCE.getPreferH264Video()));
     private final AbstractConfigCell showSmallGifRow = cellGroup.appendCell(new ConfigCellTextCheck(NyaConfig.INSTANCE.getShowSmallGIF()));
     private final AbstractConfigCell alwaysSendVideosInHDRow = cellGroup.appendCell(new ConfigCellTextCheck(NyaConfig.INSTANCE.getAlwaysSendVideosInHD()));
     private final AbstractConfigCell takeGIFasVideoRow = cellGroup.appendCell(new ConfigCellTextCheck(NyaConfig.takeGIFasVideo));
@@ -282,6 +292,7 @@ public class NekoChatSettingsActivity extends BaseNekoXSettingsActivity implemen
                 add(new ConfigCellTextCheckIcon(NyaConfig.INSTANCE.getChatMenuItemLockChat(), getString(R.string.LockChat), R.drawable.baseline_lock_24));
             }}))
     ));
+    private final AbstractConfigCell collapseChatMenuNiagramRow = cellGroup.appendCell(new ConfigCellTextCheck(NyaConfig.INSTANCE.getCollapseChatMenuNiagram(), getString(R.string.CollapseChatMenuNiagramDetail)));
     private final AbstractConfigCell messageMenuRow = cellGroup.appendCell(new ConfigCellTextCheckIcon(null, "MessageMenu", null, R.drawable.msg_list, false, () ->
             showDialog(showConfigMenuWithIconAlert(this, R.string.MessageMenu, new ArrayList<>() {{
                 add(new ConfigCellTextCheckIcon(NyaConfig.INSTANCE.getShowReactions(), R.drawable.msg_reactions2));
@@ -540,6 +551,7 @@ public class NekoChatSettingsActivity extends BaseNekoXSettingsActivity implemen
     private final AbstractConfigCell hideGroupSubscribersRow = cellGroup.appendCell(new ConfigCellTextCheck(NyaConfig.INSTANCE.getHideGroupSubscribers()));
     private final AbstractConfigCell hideSendAsChannelRow = cellGroup.appendCell(new ConfigCellTextCheck(NyaConfig.hideSendAsChannel));
     private final AbstractConfigCell hideShareButtonInChannelRow = cellGroup.appendCell(new ConfigCellTextCheck(NyaConfig.INSTANCE.getHideShareButtonInChannel()));
+    private final AbstractConfigCell wideChannelPostsRow = cellGroup.appendCell(new ConfigCellTextCheck(NyaConfig.INSTANCE.getWideChannelPosts()));
     private final AbstractConfigCell disableChannelMuteButtonRow = cellGroup.appendCell(new ConfigCellTextCheck(NyaConfig.INSTANCE.getDisableChannelMuteButton()));
     private final AbstractConfigCell disableSwipeToNextRow = cellGroup.appendCell(new ConfigCellTextCheck2("DisableSwipeToNext", getString(R.string.DisableSwipeToNext), new ArrayList<>() {{
         add(new ConfigCellCheckBox(NyaConfig.disableSwipeToNext, null, getString(R.string.ChannelsTab), 0, true));
@@ -586,6 +598,7 @@ public class NekoChatSettingsActivity extends BaseNekoXSettingsActivity implemen
         }
         checkSkipOpenLinkConfirmRows();
         checkConfirmAVRows();
+        checkEmbedFixerRows();
         if (!NyaConfig.INSTANCE.getIosInputAppearance().Bool()) {
             cellGroup.rows.remove(compactInputSizeRow);
         }
@@ -629,7 +642,12 @@ public class NekoChatSettingsActivity extends BaseNekoXSettingsActivity implemen
             if (key.equals(NyaConfig.disableProximityEvents.getKey())) {
                 MediaController.getInstance().recreateProximityWakeLock();
             } else if (key.equals(NyaConfig.INSTANCE.getDisableAiEditor().getKey())
-                    || key.equals(NyaConfig.INSTANCE.getDisableRichEditor().getKey())) {
+                    || key.equals(NyaConfig.INSTANCE.getDisableRichEditor().getKey())
+                    || key.equals(NyaConfig.INSTANCE.getHideMessageViews().getKey())
+                    || key.equals(NyaConfig.INSTANCE.getHideMessageForwards().getKey())
+                    || key.equals(NyaConfig.INSTANCE.getHideChatSearchIcon().getKey())
+                    || key.equals(NyaConfig.INSTANCE.getHideShareButtonInChannel().getKey())
+                    || key.equals(NyaConfig.INSTANCE.getWideChannelPosts().getKey())) {
                 NotificationCenter.getGlobalInstance().postNotificationName(NotificationCenter.reloadInterface);
             } else if (key.equals(NyaConfig.showSeconds.getKey())) {
                 tooltip.showWithAction(0, UndoView.ACTION_NEED_RESTART, null, null);
@@ -637,6 +655,8 @@ public class NekoChatSettingsActivity extends BaseNekoXSettingsActivity implemen
                 checkSkipOpenLinkConfirmRows();
             } else if (key.equals(NyaConfig.useChatAttachMediaMenu.getKey())) {
                 checkConfirmAVRows();
+            } else if (key.equals(NyaConfig.INSTANCE.getEmbedFixerEnabled().getKey())) {
+                checkEmbedFixerRows();
             } else if (key.equals(NyaConfig.INSTANCE.getShowEditedIcon().getKey())) {
                 if ((boolean) newValue) {
                     if (cellGroup.rows.contains(customEditedMessageRow)) {
@@ -919,6 +939,7 @@ public class NekoChatSettingsActivity extends BaseNekoXSettingsActivity implemen
         private Drawable lastWallpaper;
         private boolean lastIsBlurEnabled;
         private boolean lastIsLiquidGlassEnabled;
+        private int lastGlassSettingsGen = -1;
         private Drawable lastDrawnWallpaper;
 
         public InputBarPreviewCell(Context context, Theme.ResourcesProvider provider) {
@@ -951,12 +972,14 @@ public class NekoChatSettingsActivity extends BaseNekoXSettingsActivity implemen
             Drawable wallpaper = Theme.getCachedWallpaperNonBlocking();
             boolean isBlurEnabled = SharedConfig.chatBlurEnabled() && LiteMode.isEnabled(LiteMode.FLAG_CHAT_BLUR);
             boolean isLiquidGlassEnabled = LiteMode.isEnabled(LiteMode.FLAG_LIQUID_GLASS);
-            if (glassFactory != null && wallpaper == lastWallpaper && isBlurEnabled == lastIsBlurEnabled && isLiquidGlassEnabled == lastIsLiquidGlassEnabled) {
+            int glassGen = GlassEngine.getGlassSettingsGenerationId();
+            if (glassFactory != null && wallpaper == lastWallpaper && isBlurEnabled == lastIsBlurEnabled && isLiquidGlassEnabled == lastIsLiquidGlassEnabled && glassGen == lastGlassSettingsGen) {
                 return;
             }
             lastWallpaper = wallpaper;
             lastIsBlurEnabled = isBlurEnabled;
             lastIsLiquidGlassEnabled = isLiquidGlassEnabled;
+            lastGlassSettingsGen = glassGen;
 
             GlassSource source;
             if (isBlurEnabled && wallpaper != null) {
@@ -974,17 +997,18 @@ public class NekoChatSettingsActivity extends BaseNekoXSettingsActivity implemen
             leftBubbleDrawable = createBubble(colorProvider);
             rightBubbleDrawable = createBubble(colorProvider);
             final boolean previewBlurEnabled = isBlurEnabled;
-            final boolean previewLiquidGlass = isLiquidGlassEnabled;
             whiteColorProvider = new BlurredBackgroundColorProviderThemed(resourcesProvider, Theme.key_windowBackgroundWhite) {
                 @Override
                 public int getBackgroundColor() {
                     if (!previewBlurEnabled) return 0xFFFFFFFF;
-                    return previewLiquidGlass ? 0xD9FFFFFF : 0xC2FFFFFF;
+                    return ColorUtils.setAlphaComponent(0xFFFFFFFF, Math.round(255f * GlassConfigHelper.getGlassAlpha()));
                 }
             };
             accentColorProvider = new BlurredBackgroundColorProviderThemed(resourcesProvider, Theme.key_chat_messagePanelSend);
             if (!isBlurEnabled) {
                 colorProvider.setAlpha(1.0f);
+            } else {
+                colorProvider.setAlpha(GlassConfigHelper.getGlassAlpha());
             }
         }
 
@@ -1011,7 +1035,11 @@ public class NekoChatSettingsActivity extends BaseNekoXSettingsActivity implemen
 
             if (rightBubbleDrawable != null) {
                 rightBubbleDrawable.setColorProvider(ActionButtonStyle.resolveBubbleColorProvider(whiteColorProvider, colorProvider, accentColorProvider));
+                rightBubbleDrawable.updateColors();
             }
+            if (oneBlockDrawable != null) oneBlockDrawable.updateColors();
+            if (capsuleDrawable != null) capsuleDrawable.updateColors();
+            if (leftBubbleDrawable != null) leftBubbleDrawable.updateColors();
             sendIconView.setColorFilter(new PorterDuffColorFilter(
                     ActionButtonStyle.resolveIconColor(resourcesProvider),
                     PorterDuff.Mode.SRC_IN));
@@ -1064,6 +1092,8 @@ public class NekoChatSettingsActivity extends BaseNekoXSettingsActivity implemen
         protected void onAttachedToWindow() {
             super.onAttachedToWindow();
             NotificationCenter.getGlobalInstance().addObserver(this, NotificationCenter.didSetNewWallpapper);
+            buildGlassFactory();
+            updateInputBarState();
         }
 
         @Override
@@ -1183,6 +1213,45 @@ public class NekoChatSettingsActivity extends BaseNekoXSettingsActivity implemen
             if (rowIndex != -1) {
                 cellGroup.rows.remove(confirmAVRow);
                 listAdapter.notifyItemRemoved(rowIndex);
+            }
+        }
+        addRowsToMap(cellGroup);
+    }
+
+    private void checkEmbedFixerRows() {
+        boolean enabled = NyaConfig.INSTANCE.getEmbedFixerEnabled().Bool();
+        AbstractConfigCell[] childRows = new AbstractConfigCell[]{
+                embedFixerXRow,
+                embedFixerInstagramRow,
+                embedFixerPixivRow,
+                embedFixerRedditRow
+        };
+        if (listAdapter == null) {
+            if (!enabled) {
+                for (AbstractConfigCell row : childRows) {
+                    cellGroup.rows.remove(row);
+                }
+            }
+            return;
+        }
+        if (enabled) {
+            int insertIndex = cellGroup.rows.indexOf(embedFixerRow);
+            if (insertIndex != -1) {
+                for (int i = 0; i < childRows.length; i++) {
+                    AbstractConfigCell row = childRows[i];
+                    if (!cellGroup.rows.contains(row)) {
+                        cellGroup.rows.add(insertIndex + 1 + i, row);
+                        listAdapter.notifyItemInserted(insertIndex + 1 + i);
+                    }
+                }
+            }
+        } else {
+            for (AbstractConfigCell row : childRows) {
+                int rowIndex = cellGroup.rows.indexOf(row);
+                if (rowIndex != -1) {
+                    cellGroup.rows.remove(row);
+                    listAdapter.notifyItemRemoved(rowIndex);
+                }
             }
         }
         addRowsToMap(cellGroup);

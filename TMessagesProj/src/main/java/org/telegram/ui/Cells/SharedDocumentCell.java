@@ -446,26 +446,30 @@ public class SharedDocumentCell extends FrameLayout implements Theme.Colorable, 
             extTextView.setVisibility(VISIBLE);
             placeholderImageView.setImageResource(AndroidUtilities.getThumbForNameOrMime(fileName, document.mime_type, false));
             extTextView.setText((idx = fileName.lastIndexOf('.')) == -1 ? "" : fileName.substring(idx + 1).toLowerCase());
-            TLRPC.PhotoSize bigthumb = FileLoader.getClosestPhotoSizeWithSize(document.thumbs, 320);
-            TLRPC.PhotoSize thumb = FileLoader.getClosestPhotoSizeWithSize(document.thumbs, 40);
-            if (thumb == bigthumb) {
-                bigthumb = null;
-            }
-            if (thumb instanceof TLRPC.TL_photoSizeEmpty || thumb == null) {
+            SharedDocumentThumbHelper.ThumbPlan thumbPlan = SharedDocumentThumbHelper.resolveForMessage(messageObject, document, currentAccount);
+            if (!thumbPlan.showThumb) {
+                thumbImageView.getImageReceiver().setNeedsQualityThumb(false);
+                thumbImageView.getImageReceiver().setShouldGenerateQualityThumb(false);
                 thumbImageView.setVisibility(INVISIBLE);
                 thumbImageView.setImageBitmap(null);
                 extTextView.setAlpha(1.0f);
                 placeholderImageView.setAlpha(1.0f);
             } else {
-                thumbImageView.getImageReceiver().setNeedsQualityThumb(bigthumb == null);
-                thumbImageView.getImageReceiver().setShouldGenerateQualityThumb(bigthumb == null);
+                thumbImageView.getImageReceiver().setNeedsQualityThumb(thumbPlan.needsQualityThumb);
+                thumbImageView.getImageReceiver().setShouldGenerateQualityThumb(thumbPlan.shouldGenerateQualityThumb);
+
+                ImageLocation imageLocation = thumbPlan.directImagePath != null
+                        ? ImageLocation.getForPath(thumbPlan.directImagePath)
+                        : ImageLocation.getForObject(thumbPlan.bigThumb, thumbPlan.thumbOwner);
+                boolean keepThumbLocation = imageLocation == null || !thumbPlan.useMessageStrippedThumb;
+                ImageLocation thumbLocation = (keepThumbLocation && thumbPlan.smallThumb != null)
+                        ? ImageLocation.getForObject(thumbPlan.smallThumb, thumbPlan.thumbOwner)
+                        : null;
+                String thumbFilter = thumbLocation != null ? "40_40_b" : null;
+                Drawable strippedDrawable = thumbPlan.useMessageStrippedThumb ? messageObject.strippedThumb : null;
 
                 thumbImageView.setVisibility(VISIBLE);
-                if (messageObject.strippedThumb != null) {
-                    thumbImageView.setImage(ImageLocation.getForDocument(bigthumb, document), "40_40", null, null, messageObject.strippedThumb, null, null, 1, messageObject);
-                } else {
-                    thumbImageView.setImage(ImageLocation.getForDocument(bigthumb, document), "40_40", ImageLocation.getForDocument(thumb, document), "40_40_b", null, 0, 1, messageObject);
-                }
+                thumbImageView.setImage(imageLocation, "40_40", thumbLocation, thumbFilter, strippedDrawable, null, 0, 1, messageObject);
             }
             updateDateView();
 
@@ -505,12 +509,16 @@ public class SharedDocumentCell extends FrameLayout implements Theme.Colorable, 
         if (message == null || message.getDocument() == null) {
             return;
         }
+        TLRPC.Document activeDocument = DownloadController.getInstance(currentAccount).getActiveDownloadDocument(message);
+        if (activeDocument == null) {
+            activeDocument = message.getDocument();
+        }
         long date = (long) message.messageOwner.date * 1000;
         String fileSize = null;
         if (downloadedSize == 0) {
-            fileSize = AndroidUtilities.formatFileSize(message.getDocument().size);
+            fileSize = AndroidUtilities.formatFileSize(activeDocument.size);
         } else {
-            fileSize = String.format(Locale.ENGLISH, "%s / %s", AndroidUtilities.formatFileSize(downloadedSize), AndroidUtilities.formatFileSize(message.getDocument().size));
+            fileSize = String.format(Locale.ENGLISH, "%s / %s", AndroidUtilities.formatFileSize(downloadedSize), AndroidUtilities.formatFileSize(activeDocument.size));
         }
         if (viewType == VIEW_TYPE_GLOBAL_SEARCH) {
             CharSequence fromName = FilteredSearchView.createFromInfoString(message, true, 2, dateTextView.getPaint());
@@ -536,7 +544,11 @@ public class SharedDocumentCell extends FrameLayout implements Theme.Colorable, 
         }
         if (message != null && message.messageOwner.media != null) {
             loaded = false;
-            if (message.attachPathExists || message.mediaExists || !drawDownloadIcon) {
+            DownloadController downloadController = DownloadController.getInstance(currentAccount);
+            TLRPC.Document activeDocument = downloadController.getActiveDownloadDocument(message);
+            String fileName = FileLoader.getAttachFileName(activeDocument != null ? activeDocument : message.getDocument());
+            boolean isActivelyLoading = !TextUtils.isEmpty(fileName) && FileLoader.getInstance(currentAccount).isLoadingFile(fileName);
+            if (!isActivelyLoading && (message.attachPathExists || message.mediaExists || downloadController.hasCachedAltFileFlag(message) || !drawDownloadIcon)) {
                 statusImageView.setVisibility(INVISIBLE);
                 progressView.setVisibility(INVISIBLE);
 
@@ -550,9 +562,8 @@ public class SharedDocumentCell extends FrameLayout implements Theme.Colorable, 
                 loaded = true;
                 DownloadController.getInstance(currentAccount).removeLoadingFileObserver(this);
             } else {
-                String fileName = FileLoader.getAttachFileName(message.getDocument());
                 DownloadController.getInstance(currentAccount).addLoadingFileObserver(fileName, message, this);
-                loading = FileLoader.getInstance(currentAccount).isLoadingFile(fileName);
+                loading = isActivelyLoading;
                 statusImageView.setVisibility(VISIBLE);
                 statusDrawable.setCustomEndFrame(loading ? 15 : 0);
                 statusDrawable.setPlayInDirectionOfCustomEndFrame(true);

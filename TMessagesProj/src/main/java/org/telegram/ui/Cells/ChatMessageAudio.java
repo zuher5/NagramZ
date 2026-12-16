@@ -42,7 +42,9 @@ class ChatMessageAudio {
             cell.isSideMenuEnabled && !messageObject.isOutOwner() && (cell.isForum || cell.isMonoForum && cell.isAllChats)
         );
         int maxWidth;
-        if (AndroidUtilities.isTablet()) {
+        if (cell.isWidePost(messageObject)) {
+            cell.backgroundWidth = maxWidth = cell.getWidePostBackgroundWidth(messageObject, false);
+        } else if (AndroidUtilities.isTablet()) {
             cell.backgroundWidth = maxWidth = Math.min(AndroidUtilities.getMinTabletSide() - dp(50 + (cell.isSideMenued ? ChatActivity.SIDE_MENU_WIDTH : drawAvatar ? 52 : 0)), dp(270));
         } else {
             cell.backgroundWidth = maxWidth = Math.min(cell.getParentWidth() - dp(50 + (cell.isSideMenued ? ChatActivity.SIDE_MENU_WIDTH : drawAvatar ? 52 : 0)), dp(270));
@@ -74,7 +76,7 @@ class ChatMessageAudio {
                     timeMore += dp(20.5f);
                 }
                 timeMore += cell.getExtraTimeX();
-                if (cell.reactionsLayoutInBubble.lastLineX + timeMore >= cell.backgroundWidth) {
+                if (!cell.isCompactTimeInName() && cell.reactionsLayoutInBubble.lastLineX + timeMore >= cell.backgroundWidth) {
                     cell.reactionsLayoutInBubble.totalHeight += dp(12);
                     cell.reactionsLayoutInBubble.positionOffsetY -= dp(12);
                 }
@@ -87,15 +89,19 @@ class ChatMessageAudio {
         cell.drawForwardedName = !cell.isRepliesChat && messageObject.messageOwner.fwd_from != null;
         cell.drawName = cell.isSavedChat && !messageObject.isOutOwner() && (messageObject.getSavedDialogId() < 0 || messageObject.getSavedDialogId() == UserObject.ANONYMOUS) || (messageObject.isFromGroup() && messageObject.isSupergroup() || messageObject.isImportedForward() && messageObject.messageOwner.fwd_from.from_id == null) && (cell.currentPosition == null || (cell.currentPosition.flags & MessageObject.POSITION_FLAG_TOP) != 0);
         int maxWidth;
-        if (AndroidUtilities.isTablet()) {
-            maxWidth = AndroidUtilities.getMinTabletSide() - dp(50 + (cell.isSideMenued ? ChatActivity.SIDE_MENU_WIDTH : drawAvatar ? 52 : 0));
-            cell.backgroundWidth = Math.min(dp(270), maxWidth);
+        if (cell.isWidePost(messageObject)) {
+            cell.backgroundWidth = maxWidth = cell.getWidePostBackgroundWidth(messageObject, false);
         } else {
-            maxWidth = cell.getParentWidth() - dp(50 + (cell.isSideMenued ? ChatActivity.SIDE_MENU_WIDTH : drawAvatar ? 52 : 0));
-            cell.backgroundWidth = Math.min(dp(270), maxWidth);
-        }
-        if (cell.currentPosition != null) {
-            cell.backgroundWidth = maxWidth;
+            if (AndroidUtilities.isTablet()) {
+                maxWidth = AndroidUtilities.getMinTabletSide() - dp(50 + (cell.isSideMenued ? ChatActivity.SIDE_MENU_WIDTH : drawAvatar ? 52 : 0));
+                cell.backgroundWidth = Math.min(dp(270), maxWidth);
+            } else {
+                maxWidth = cell.getParentWidth() - dp(50 + (cell.isSideMenued ? ChatActivity.SIDE_MENU_WIDTH : drawAvatar ? 52 : 0));
+                cell.backgroundWidth = Math.min(dp(270), maxWidth);
+            }
+            if (cell.currentPosition != null) {
+                cell.backgroundWidth = maxWidth;
+            }
         }
 
         int durationWidth = cell.createDocumentLayout(maxWidth, messageObject);

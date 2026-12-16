@@ -1,27 +1,14 @@
 package top.nkbe.niagram.settings;
 
-import static org.telegram.messenger.AndroidUtilities.dp;
 import static org.telegram.messenger.LocaleController.getString;
 
-import android.animation.Animator;
-import android.animation.AnimatorListenerAdapter;
-import android.animation.ValueAnimator;
 import android.annotation.SuppressLint;
+import android.app.Activity;
 import android.content.Context;
 import android.os.Environment;
-import android.os.Parcelable;
 import android.os.SystemClock;
 import android.text.TextUtils;
-import android.graphics.Canvas;
-import android.graphics.Paint;
-import android.text.TextPaint;
-import android.view.Gravity;
 import android.view.View;
-import android.view.ViewGroup;
-import android.widget.FrameLayout;
-
-import androidx.annotation.NonNull;
-import androidx.recyclerview.widget.RecyclerView;
 
 import org.telegram.messenger.AndroidUtilities;
 import org.telegram.messenger.ApplicationLoader;
@@ -29,23 +16,17 @@ import org.telegram.messenger.ContactsController;
 import org.telegram.messenger.LocaleController;
 import org.telegram.messenger.MessagesController;
 import org.telegram.messenger.NotificationCenter;
-import org.telegram.messenger.NotificationsController;
 import org.telegram.messenger.NotificationsService;
 import org.telegram.messenger.PushListenerController;
 import org.telegram.messenger.R;
 import org.telegram.messenger.SharedConfig;
 import org.telegram.messenger.UnifiedPushService;
 import org.telegram.messenger.UserConfig;
-import org.telegram.ui.ActionBar.ActionBar;
+import org.telegram.messenger.browser.Browser;
 import org.telegram.ui.ActionBar.AlertDialog;
-import org.telegram.ui.ActionBar.INavigationLayout;
-import org.telegram.ui.ActionBar.SimpleTextView;
-import org.telegram.ui.ActionBar.Theme;
 import org.telegram.ui.Components.BulletinFactory;
 import org.telegram.ui.Components.ItemOptions;
-import org.telegram.ui.Components.LayoutHelper;
 import org.telegram.ui.Components.RecyclerListView;
-import org.telegram.ui.Components.SeekBarView;
 import org.telegram.ui.Components.UndoView;
 import org.telegram.ui.LaunchActivity;
 
@@ -57,7 +38,6 @@ import java.util.Locale;
 import top.nkbe.niagram.utils.DnsFactory;
 import top.nkbe.niagram.config.CellGroup;
 import top.nkbe.niagram.config.cell.AbstractConfigCell;
-import top.nkbe.niagram.config.cell.ConfigCellCustom;
 import top.nkbe.niagram.config.cell.ConfigCellDivider;
 import top.nkbe.niagram.config.cell.ConfigCellHeader;
 import top.nkbe.niagram.config.cell.ConfigCellSelectBox;
@@ -67,6 +47,7 @@ import top.nkbe.niagram.config.cell.ConfigCellTextCheckIcon;
 import top.nkbe.niagram.config.cell.ConfigCellTextDetail;
 import top.nkbe.niagram.config.cell.ConfigCellTextInput;
 import top.nkbe.niagram.config.cell.ConfigCellTextInput2;
+import top.nkbe.niagram.helpers.remote.UpdateHelper;
 import top.nkbe.niagram.utils.AndroidUtil;
 import top.nkbe.niagram.config.NyaConfig;
 
@@ -74,7 +55,7 @@ import top.nkbe.niagram.config.NyaConfig;
 @SuppressWarnings({"unused", "FieldCanBeLocal"})
 public class NekoGeneralSettingsActivity extends BaseNekoXSettingsActivity {
 
-    private ListAdapter listAdapter;
+    private BaseListAdapter listAdapter;
 
     @Override
     protected RecyclerListView.SelectionAdapter getListAdapter() {
@@ -90,13 +71,6 @@ public class NekoGeneralSettingsActivity extends BaseNekoXSettingsActivity {
     protected String getSettingsPrefix() {
         return "general";
     }
-
-    private ValueAnimator statusBarColorAnimator;
-    private Parcelable recyclerViewState = null;
-
-    private boolean wasCentered = false;
-    private boolean wasCenteredAtBeginning = false;
-    private float centeredMeasure = -1;
 
     private final CellGroup cellGroup = new CellGroup(this);
 
@@ -217,6 +191,7 @@ public class NekoGeneralSettingsActivity extends BaseNekoXSettingsActivity {
                 add(new ConfigCellTextCheckIcon(NyaConfig.INSTANCE.getShowMenuNewGroup(), getString(R.string.NewGroup), R.drawable.outline_groups_24));
                 add(new ConfigCellTextCheckIcon(NyaConfig.INSTANCE.getShowMenuNewChannel(), getString(R.string.NewChannel), R.drawable.outline_channel_24));
                 add(new ConfigCellTextCheckIcon(NyaConfig.INSTANCE.getShowMenuContacts(), getString(R.string.Contacts), R.drawable.msg_contacts));
+                add(new ConfigCellTextCheckIcon(NyaConfig.INSTANCE.getShowMenuNews(), getString(R.string.NewsTitle), R.drawable.tabs_news_24));
                 add(new ConfigCellTextCheckIcon(NyaConfig.INSTANCE.getShowMenuRecentChats(), getString(R.string.RecentChats), R.drawable.menu_recent));
                 add(new ConfigCellTextCheckIcon(NyaConfig.INSTANCE.getShowMenuArchive(), getString(R.string.ArchivedChats), R.drawable.msg_archive));
                 add(new ConfigCellTextCheckIcon(NyaConfig.INSTANCE.getShowMenuSavedMessages(), getString(R.string.SavedMessages), R.drawable.outline_saved_24));
@@ -225,76 +200,8 @@ public class NekoGeneralSettingsActivity extends BaseNekoXSettingsActivity {
             }}))
     ));
     private final AbstractConfigCell hideAvatarTtlBadgeRow = cellGroup.appendCell(new ConfigCellTextCheck(NyaConfig.INSTANCE.getHideAvatarTtlBadge()));
+    private final AbstractConfigCell hideAvatarArrowBadgeRow = cellGroup.appendCell(new ConfigCellTextCheck(NyaConfig.INSTANCE.getHideAvatarArrowBadge(), getString(R.string.HideAvatarArrowBadgeInfo)));
     private final AbstractConfigCell dividerDialogs = cellGroup.appendCell(new ConfigCellDivider());
-
-    // Appearance
-    private final AbstractConfigCell headerAppearance = cellGroup.appendCell(new ConfigCellHeader(getString(R.string.Appearance)));
-    private final AbstractConfigCell typefaceRow = cellGroup.appendCell(new ConfigCellText("FontSettings", () -> presentFragment(new NekoFontSettingsActivity())));
-    private final AbstractConfigCell hideDividers = cellGroup.appendCell(new ConfigCellTextCheck(NyaConfig.INSTANCE.getHideDividers()));
-    private final AbstractConfigCell alwaysShowDownloadIconRow = cellGroup.appendCell(new ConfigCellTextCheck(NyaConfig.INSTANCE.getAlwaysShowDownloadIcon()));
-    private final AbstractConfigCell showStickersInTopLevelRow = cellGroup.appendCell(new ConfigCellTextCheck(NyaConfig.INSTANCE.getShowStickersRowToplevel()));
-    private final AbstractConfigCell hidePremiumSectionRow = cellGroup.appendCell(new ConfigCellTextCheck(NyaConfig.INSTANCE.getHidePremiumSection()));
-    private final AbstractConfigCell hideHelpSectionRow = cellGroup.appendCell(new ConfigCellTextCheck(NyaConfig.INSTANCE.getHideHelpSection()));
-    private final AbstractConfigCell iconReplacements = cellGroup.appendCell(new ConfigCellSelectBox("IconReplacements", NyaConfig.INSTANCE.getIconReplacements(), new String[]{
-            getString(R.string.Default),
-            getString(R.string.IconReplacementSolar),
-    }, null));
-    private final AbstractConfigCell switchStyleRow = cellGroup.appendCell(new ConfigCellSelectBox("SwitchStyle", NyaConfig.INSTANCE.getSwitchStyle(), new String[]{
-            getString(R.string.Default),
-            getString(R.string.StyleModern),
-            getString(R.string.StyleMaterialDesign3)
-    }, null));
-    private final AbstractConfigCell sliderStyleRow = cellGroup.appendCell(new ConfigCellSelectBox("SliderStyle", NyaConfig.INSTANCE.getSliderStyle(), new String[]{
-            getString(R.string.Default),
-            getString(R.string.StyleModern),
-            getString(R.string.StyleMaterialDesign3)
-    }, null));
-    private final AbstractConfigCell actionBarDecorationRow = cellGroup.appendCell(new ConfigCellSelectBox(null, NyaConfig.actionBarDecoration, new String[]{
-            getString(R.string.DependsOnDate),
-            getString(R.string.Snowflakes),
-            getString(R.string.Fireworks),
-            getString(R.string.DecorationNone),
-    }, null));
-    private final AbstractConfigCell chatDecorationRow = cellGroup.appendCell(new ConfigCellSelectBox(null, NyaConfig.INSTANCE.getChatDecoration(), new String[]{
-            getString(R.string.DependsOnDate),
-            getString(R.string.Snowflakes),
-            getString(R.string.DecorationNone),
-    }, null));
-    private final AbstractConfigCell notificationIconRow = cellGroup.appendCell(new ConfigCellSelectBox(null, NyaConfig.INSTANCE.getNotificationIcon(), new String[]{
-            getString(R.string.NotificationIconTelegram),
-            getString(R.string.NotificationIconNiagram),
-            getString(R.string.NotificationIconNeko),
-            getString(R.string.NotificationIconColorful)
-    }, null));
-    private final AbstractConfigCell tabletModeRow = cellGroup.appendCell(new ConfigCellSelectBox(null, NyaConfig.tabletMode, new String[]{
-            getString(R.string.TabletModeDefault),
-            getString(R.string.TabletModeOn),
-            getString(R.string.TabletModeOff),
-            getString(R.string.TabletModeLandscape)
-    }, null));
-    private final AbstractConfigCell centerActionBarTitleRow = cellGroup.appendCell(new ConfigCellSelectBox(null, NyaConfig.INSTANCE.getCenterActionBarTitleType(), new String[]{
-            getString(R.string.CenterActionBarTitleOff),
-            getString(R.string.CenterActionBarTitleOn),
-            getString(R.string.SettingsOnly),
-            getString(R.string.ChatsOnly)
-    }, null));
-    private final AbstractConfigCell dividerAppearance = cellGroup.appendCell(new ConfigCellDivider());
-
-    // Blur
-    private final AbstractConfigCell headerBlur = cellGroup.appendCell(new ConfigCellHeader(getString(R.string.LiteOptionsBlur2)));
-    private final AbstractConfigCell strokeOnViews = cellGroup.appendCell(new ConfigCellTextCheck(NyaConfig.INSTANCE.getStrokeOnViews()));
-    private final AbstractConfigCell disableProfileAvatarBlurRow = cellGroup.appendCell(new ConfigCellTextCheck(NyaConfig.INSTANCE.getDisableProfileAvatarBlur()));
-    private final AbstractConfigCell liquidGlassAngleRow = cellGroup.appendCell(new ConfigCellCustom("LiquidGlassAngle", ConfigCellCustom.CUSTOM_ITEM_LiquidGlassAngle, true));
-    private final AbstractConfigCell liquidGlassIntensityRow = cellGroup.appendCell(new ConfigCellCustom("LiquidGlassIntensity", ConfigCellCustom.CUSTOM_ITEM_LiquidGlassIntensity, true));
-    private final AbstractConfigCell dividerBlur = cellGroup.appendCell(new ConfigCellDivider());
-
-    // Main Tabs
-    private final AbstractConfigCell headerMainTabs = cellGroup.appendCell(new ConfigCellHeader(getString(R.string.MainTabsSettingsHeader)));
-    private final AbstractConfigCell hideTitlesRow = cellGroup.appendCell(new ConfigCellTextCheck(NyaConfig.INSTANCE.getMainTabsHideTitles()));
-    private final AbstractConfigCell hideContactsRow = cellGroup.appendCell(new ConfigCellTextCheck(NyaConfig.INSTANCE.getMainTabsHideContacts()));
-    private final AbstractConfigCell mainTabsLiquidGlassRow = cellGroup.appendCell(new ConfigCellTextCheck(NyaConfig.INSTANCE.getMainTabsLiquidGlass()));
-    private final AbstractConfigCell hideBottomNavigationBarRow = cellGroup.appendCell(new ConfigCellTextCheck(NyaConfig.INSTANCE.getHideBottomNavigationBar()));
-    private final AbstractConfigCell dividerMainTabs = cellGroup.appendCell(new ConfigCellDivider());
 
     // Privacy
     private final AbstractConfigCell headerPrivacy = cellGroup.appendCell(new ConfigCellHeader(getString(R.string.PrivacyTitle)));
@@ -325,23 +232,40 @@ public class NekoGeneralSettingsActivity extends BaseNekoXSettingsActivity {
     private final AbstractConfigCell noPreloadTrackIfRepeatOneRow = cellGroup.appendCell(new ConfigCellTextCheck(NyaConfig.noPreloadTrackIfRepeatOne));
     private final AbstractConfigCell dividerAutoDownload = cellGroup.appendCell(new ConfigCellDivider());
 
+    // Updates
+    private final AbstractConfigCell headerUpdates = cellGroup.appendCell(new ConfigCellHeader(getString(R.string.AppUpdates)));
+    private final AbstractConfigCell checkUpdateOnLaunchRow = cellGroup.appendCell(new ConfigCellTextCheck(NyaConfig.INSTANCE.getCheckUpdateOnLaunch(), getString(R.string.CheckUpdateOnLaunchNotice)));
+    private final AbstractConfigCell autoUpdateChannelRow = cellGroup.appendCell(new ConfigCellSelectBox(
+            "AutoCheckUpdateSwitch",
+            NyaConfig.INSTANCE.getAutoUpdateChannel(),
+            new String[]{
+                    getString(R.string.AutoCheckUpdateRelease),
+                    getString(R.string.AutoCheckUpdateBeta)
+            },
+            new int[]{
+                    UpdateHelper.UPDATE_CHANNEL_RELEASE,
+                    UpdateHelper.UPDATE_CHANNEL_BETA
+            },
+            null
+    ));
+    private final AbstractConfigCell checkUpdateNowRow = cellGroup.appendCell(new ConfigCellText("CheckUpdate", this::checkAppUpdateNow));
+    private final AbstractConfigCell dividerUpdates = cellGroup.appendCell(new ConfigCellDivider());
+
     public NekoGeneralSettingsActivity() {
-        if (!NyaConfig.INSTANCE.getCenterActionBarTitle().Bool()) {
-            NyaConfig.INSTANCE.getCenterActionBarTitleType().setConfigInt(0);
+        int currentUpdateChannel = NyaConfig.INSTANCE.getAutoUpdateChannel().Int();
+        if (currentUpdateChannel != UpdateHelper.UPDATE_CHANNEL_RELEASE && currentUpdateChannel != UpdateHelper.UPDATE_CHANNEL_BETA) {
+            NyaConfig.INSTANCE.getAutoUpdateChannel().setConfigInt(UpdateHelper.UPDATE_CHANNEL_RELEASE);
         }
         if (!shouldShowPersian()) {
             cellGroup.rows.remove(usePersianCalendarRow);
             cellGroup.rows.remove(displayPersianCalendarByLatinRow);
         }
-        wasCentered = isCentered();
-        wasCenteredAtBeginning = wasCentered;
 
         checkCustomDoHRows();
         checkWebProxyRows();
         checkCustomTitleRows();
         checkPushServiceTypeRows();
         checkOpenArchiveOnPullRows();
-        checkMainTabsRows();
         checkQuickScheduleRows();
         addRowsToMap(cellGroup);
     }
@@ -421,7 +345,7 @@ public class NekoGeneralSettingsActivity extends BaseNekoXSettingsActivity {
     public View createView(Context context) {
         View superView = super.createView(context);
 
-        listAdapter = new ListAdapter(context);
+        listAdapter = new BaseListAdapter(context);
 
         listView.setAdapter(listAdapter);
 
@@ -429,18 +353,7 @@ public class NekoGeneralSettingsActivity extends BaseNekoXSettingsActivity {
 
         // Cells: Set OnSettingChanged Callbacks
         cellGroup.callBackSettingsChanged = (key, newValue) -> {
-            if (key.equals(NyaConfig.actionBarDecoration.getKey())) {
-                tooltip.showWithAction(0, UndoView.ACTION_NEED_RESTART, null, null);
-            } else if (key.equals(NyaConfig.INSTANCE.getNotificationIcon().getKey())) {
-                NotificationsService.updateNotification(getParentActivity() != null ? getParentActivity() : ApplicationLoader.applicationContext);
-                for (int a = 0; a < UserConfig.MAX_ACCOUNT_COUNT; a++) {
-                    if (UserConfig.getInstance(a).isClientActivated()) {
-                        NotificationsController.getInstance(a).showNotifications();
-                    }
-                }
-            } else if (key.equals(NyaConfig.tabletMode.getKey())) {
-                tooltip.showWithAction(0, UndoView.ACTION_NEED_RESTART, null, null);
-            } else if (key.equals(NyaConfig.INSTANCE.getClownAvatarForBlockedUsers().getKey())) {
+            if (key.equals(NyaConfig.INSTANCE.getClownAvatarForBlockedUsers().getKey())) {
                 getNotificationCenter().postNotificationName(NotificationCenter.blockedUsersDidLoad);
                 getNotificationCenter().postNotificationName(NotificationCenter.updateInterfaces, MessagesController.UPDATE_MASK_AVATAR);
             } else if (key.equals(NyaConfig.disableSystemAccount.getKey())) {
@@ -460,8 +373,11 @@ public class NekoGeneralSettingsActivity extends BaseNekoXSettingsActivity {
                     NyaConfig.INSTANCE.getPushServiceTypeInAppDialog().setConfigBool(false);
                 }
                 checkPushServiceTypeRows();
+                ApplicationLoader.startPushService();
                 tooltip.showWithAction(0, UndoView.ACTION_NEED_RESTART, null, null);
             } else if (key.equals(NyaConfig.INSTANCE.getPushServiceTypeInAppDialog().getKey())) {
+                ApplicationLoader.startPushService();
+                NotificationsService.updateNotification(getParentActivity() != null ? getParentActivity() : ApplicationLoader.applicationContext);
                 tooltip.showWithAction(0, UndoView.ACTION_NEED_RESTART, null, null);
             } else if (key.equals(NyaConfig.INSTANCE.getPushServiceTypeUnifiedGateway().getKey())) {
                 tooltip.showWithAction(0, UndoView.ACTION_NEED_RESTART, null, null);
@@ -477,25 +393,11 @@ public class NekoGeneralSettingsActivity extends BaseNekoXSettingsActivity {
                 tooltip.showWithAction(0, UndoView.ACTION_NEED_RESTART, null, null);
             } else if (key.equals(NyaConfig.hideAllTab.getKey())) {
                 tooltip.showWithAction(0, UndoView.ACTION_NEED_RESTART, null, null);
-            } else if (key.equals(NyaConfig.INSTANCE.getCenterActionBarTitleType().getKey())) {
-                int value = (int) newValue;
-                NyaConfig.INSTANCE.getCenterActionBarTitle().setConfigBool(value != 0);
-                animateActionBarUpdate(this);
             } else if (key.equals(NyaConfig.INSTANCE.getHideArchive().getKey())) {
                 checkOpenArchiveOnPullRows();
                 tooltip.showWithAction(0, UndoView.ACTION_NEED_RESTART, null, null);
             } else if (key.equals(NyaConfig.INSTANCE.getDisableBotOpenButton().getKey())) {
                 tooltip.showWithAction(0, UndoView.ACTION_NEED_RESTART, null, null);
-            } else if (key.equals(NyaConfig.INSTANCE.getHideDividers().getKey())) {
-                tooltip.showWithAction(0, UndoView.ACTION_NEED_RESTART, null, null);
-            } else if (key.equals(NyaConfig.INSTANCE.getIconReplacements().getKey())) {
-                tooltip.showWithAction(0, UndoView.ACTION_NEED_RESTART, null, null);
-            } else if (key.equals(NyaConfig.INSTANCE.getSwitchStyle().getKey()) || key.equals(NyaConfig.INSTANCE.getSliderStyle().getKey())) {
-                if (listView.getLayoutManager() != null) {
-                    recyclerViewState = listView.getLayoutManager().onSaveInstanceState();
-                    parentLayout.rebuildFragments(INavigationLayout.REBUILD_FLAG_REBUILD_LAST);
-                    listView.getLayoutManager().onRestoreInstanceState(recyclerViewState);
-                }
             } else if (key.equals(NyaConfig.usePersianCalendar.getKey())) {
                 tooltip.showWithAction(0, UndoView.ACTION_NEED_RESTART, null, null);
             } else if (key.equals(NyaConfig.dnsType.getKey())) {
@@ -510,29 +412,10 @@ public class NekoGeneralSettingsActivity extends BaseNekoXSettingsActivity {
                     || key.equals(NyaConfig.webProxyUsername.getKey())
                     || key.equals(NyaConfig.webProxyPassword.getKey())) {
                 top.nkbe.niagram.utils.WebProxyManager.onProxyConfigChanged();
-            } else if (key.equals(NyaConfig.typeface.getKey())) {
-                tooltip.showWithAction(0, UndoView.ACTION_NEED_RESTART, null, null);
             } else if (key.equals(NyaConfig.INSTANCE.getDisableDialogsFloatingButton().getKey())) {
-                tooltip.showWithAction(0, UndoView.ACTION_NEED_RESTART, null, null);
-            } else if (key.equals(NyaConfig.INSTANCE.getHidePremiumSection().getKey())) {
-                tooltip.showWithAction(0, UndoView.ACTION_NEED_RESTART, null, null);
-            } else if (key.equals(NyaConfig.INSTANCE.getHideHelpSection().getKey())) {
-                tooltip.showWithAction(0, UndoView.ACTION_NEED_RESTART, null, null);
-            } else if (key.equals(NyaConfig.INSTANCE.getAlwaysShowDownloadIcon().getKey())) {
-                tooltip.showWithAction(0, UndoView.ACTION_NEED_RESTART, null, null);
-            } else if (key.equals(NyaConfig.INSTANCE.getShowStickersRowToplevel().getKey())) {
                 tooltip.showWithAction(0, UndoView.ACTION_NEED_RESTART, null, null);
             } else if (key.equals(NyaConfig.INSTANCE.getSaveToChatSubfolder().getKey())) {
                 listAdapter.notifyItemChanged(cellGroup.rows.indexOf(customSavePathRow));
-            } else if (key.equals(NyaConfig.INSTANCE.getMainTabsHideTitles().getKey())) {
-                parentLayout.rebuildFragments(0);
-            } else if (key.equals(NyaConfig.INSTANCE.getMainTabsHideContacts().getKey())) {
-                parentLayout.rebuildFragments(0);
-            } else if (key.equals(NyaConfig.INSTANCE.getMainTabsLiquidGlass().getKey())) {
-                parentLayout.rebuildFragments(0);
-            } else if (key.equals(NyaConfig.INSTANCE.getHideBottomNavigationBar().getKey())) {
-                checkMainTabsRows();
-                parentLayout.rebuildFragments(0);
             } else if (key.equals(NyaConfig.INSTANCE.getHideDialogsSearchField().getKey())
                     || key.equals(NyaConfig.INSTANCE.getHideFolderTabsShadow().getKey())
                     || key.equals(NyaConfig.INSTANCE.getMoveDialogsSearchToMenu().getKey())) {
@@ -541,10 +424,57 @@ public class NekoGeneralSettingsActivity extends BaseNekoXSettingsActivity {
                 checkQuickScheduleRows();
             } else if (key.equals(NyaConfig.verifySelf.getKey())) {
                 parentLayout.rebuildFragments(0);
+            } else if (key.equals(NyaConfig.INSTANCE.getCheckUpdateOnLaunch().getKey())) {
+                boolean enabled = (boolean) newValue;
+                if (enabled && NyaConfig.INSTANCE.getAutoUpdateChannel().Int() == UpdateHelper.UPDATE_OFF) {
+                    NyaConfig.INSTANCE.getAutoUpdateChannel().setConfigInt(UpdateHelper.UPDATE_CHANNEL_RELEASE);
+                    if (listAdapter != null) {
+                        int idx = cellGroup.rows.indexOf(autoUpdateChannelRow);
+                        if (idx >= 0) {
+                            listAdapter.notifyItemChanged(idx);
+                        }
+                    }
+                } else if (!enabled) {
+                    UpdateHelper.cleanAppUpdate();
+                }
+            } else if (key.equals(NyaConfig.INSTANCE.getAutoUpdateChannel().getKey())) {
+                UpdateHelper.cleanAppUpdate();
             }
         };
 
         return superView;
+    }
+
+    private void checkAppUpdateNow() {
+        Activity activity = getParentActivity();
+        if (activity == null) {
+            return;
+        }
+        if (activity instanceof LaunchActivity) {
+            AlertDialog progressDialog = new AlertDialog(activity, AlertDialog.ALERT_TYPE_SPINNER);
+            progressDialog.setCanCancel(true);
+            Browser.Progress progress = new Browser.Progress(
+                    () -> {
+                        try {
+                            if (!activity.isFinishing() && !activity.isDestroyed() && !progressDialog.isShowing()) {
+                                progressDialog.show();
+                            }
+                        } catch (Exception ignored) {
+                        }
+                    },
+                    () -> {
+                        try {
+                            if (progressDialog.isShowing()) {
+                                progressDialog.dismiss();
+                            }
+                        } catch (Exception ignored) {
+                        }
+                    }
+            );
+            ((LaunchActivity) activity).checkAppUpdate(true, progress);
+        } else {
+            Browser.openUrl(activity, "tg://update");
+        }
     }
 
     private void showUnifiedPushStatistics() {
@@ -621,70 +551,6 @@ public class NekoGeneralSettingsActivity extends BaseNekoXSettingsActivity {
     @Override
     public String getTitle() {
         return getString(R.string.General);
-    }
-
-    // impl ListAdapter
-    private class ListAdapter extends BaseListAdapter {
-
-        public ListAdapter(Context context) {
-            super(context);
-        }
-
-        @Override
-        protected View onCreateCustomViewHolder(@NonNull ViewGroup parent, int viewType) {
-            if (viewType == ConfigCellCustom.CUSTOM_ITEM_LiquidGlassAngle) {
-                return new LiquidGlassSeekBar(mContext, true);
-            } else if (viewType == ConfigCellCustom.CUSTOM_ITEM_LiquidGlassIntensity) {
-                return new LiquidGlassSeekBar(mContext, false);
-            }
-            return null;
-        }
-    }
-
-    private static class LiquidGlassSeekBar extends FrameLayout {
-        private final SeekBarView bar;
-        private final TextPaint textPaint = new TextPaint(Paint.ANTI_ALIAS_FLAG);
-        private final boolean angle;
-
-        LiquidGlassSeekBar(Context context, boolean angle) {
-            super(context);
-            this.angle = angle;
-            setWillNotDraw(false);
-            textPaint.setTextSize(AndroidUtilities.dp(14));
-            bar = new SeekBarView(context);
-            bar.setReportChanges(true);
-            bar.setDelegate(new SeekBarView.SeekBarViewDelegate() {
-                @Override
-                public void onSeekBarDrag(boolean stop, float progress) {
-                    if (angle) {
-                        NyaConfig.INSTANCE.getLiquidGlassAngle().setConfigInt(Math.round(progress * 360f));
-                    } else {
-                        NyaConfig.INSTANCE.getLiquidGlassIntensity().setConfigInt(Math.round(progress * 150f));
-                    }
-                    invalidate();
-                }
-
-                @Override
-                public void onSeekBarPressed(boolean pressed) {}
-            });
-            addView(bar, LayoutHelper.createFrame(LayoutHelper.MATCH_PARENT, 38, Gravity.LEFT | Gravity.TOP, 12, 23, 52, 5));
-        }
-
-        @Override
-        protected void onDraw(Canvas canvas) {
-            textPaint.setColor(Theme.getColor(Theme.key_windowBackgroundWhiteBlackText));
-            canvas.drawText(LocaleController.getString(angle ? R.string.LiquidGlassAngle : R.string.LiquidGlassIntensity), AndroidUtilities.dp(21), AndroidUtilities.dp(20), textPaint);
-            textPaint.setColor(Theme.getColor(Theme.key_windowBackgroundWhiteValueText));
-            String value = angle ? NyaConfig.INSTANCE.getLiquidGlassAngle().Int() + "°" : NyaConfig.INSTANCE.getLiquidGlassIntensity().Int() + "%";
-            canvas.drawText(value, getMeasuredWidth() - AndroidUtilities.dp(47), AndroidUtilities.dp(47), textPaint);
-        }
-
-        @Override
-        protected void onMeasure(int widthMeasureSpec, int heightMeasureSpec) {
-            super.onMeasure(widthMeasureSpec, MeasureSpec.makeMeasureSpec(AndroidUtilities.dp(66), MeasureSpec.EXACTLY));
-            float value = angle ? NyaConfig.INSTANCE.getLiquidGlassAngle().Int() / 360f : NyaConfig.INSTANCE.getLiquidGlassIntensity().Int() / 150f;
-            bar.setProgress(value);
-        }
     }
 
     private void showPresetDoHDialog() {
@@ -877,60 +743,6 @@ public class NekoGeneralSettingsActivity extends BaseNekoXSettingsActivity {
         addRowsToMap(cellGroup);
     }
 
-    private void checkMainTabsRows() {
-        boolean hideBottomNavigationBar = NyaConfig.INSTANCE.getHideBottomNavigationBar().Bool();
-        if (listAdapter == null) {
-            if (hideBottomNavigationBar) {
-                cellGroup.rows.remove(hideTitlesRow);
-                cellGroup.rows.remove(hideContactsRow);
-            }
-            return;
-        }
-        boolean changed = false;
-        if (!hideBottomNavigationBar) {
-            if (!cellGroup.rows.contains(hideContactsRow)) {
-                int index = cellGroup.rows.indexOf(hideBottomNavigationBarRow);
-                cellGroup.rows.add(index, hideContactsRow);
-                listAdapter.notifyItemInserted(index);
-                changed = true;
-            }
-            if (!cellGroup.rows.contains(mainTabsLiquidGlassRow)) {
-                int index = cellGroup.rows.indexOf(hideContactsRow);
-                cellGroup.rows.add(index, mainTabsLiquidGlassRow);
-                listAdapter.notifyItemInserted(index);
-                changed = true;
-            }
-            if (!cellGroup.rows.contains(hideTitlesRow)) {
-                int index = cellGroup.rows.indexOf(mainTabsLiquidGlassRow);
-                cellGroup.rows.add(index, hideTitlesRow);
-                listAdapter.notifyItemInserted(index);
-                changed = true;
-            }
-        } else {
-            int rowIndex = cellGroup.rows.indexOf(mainTabsLiquidGlassRow);
-            if (rowIndex != -1) {
-                cellGroup.rows.remove(mainTabsLiquidGlassRow);
-                listAdapter.notifyItemRemoved(rowIndex);
-                changed = true;
-            }
-            rowIndex = cellGroup.rows.indexOf(hideContactsRow);
-            if (rowIndex != -1) {
-                cellGroup.rows.remove(hideContactsRow);
-                listAdapter.notifyItemRemoved(rowIndex);
-                changed = true;
-            }
-            rowIndex = cellGroup.rows.indexOf(hideTitlesRow);
-            if (rowIndex != -1) {
-                cellGroup.rows.remove(hideTitlesRow);
-                listAdapter.notifyItemRemoved(rowIndex);
-                changed = true;
-            }
-        }
-        if (changed) {
-            addRowsToMap(cellGroup);
-        }
-    }
-
     private void checkQuickScheduleRows() {
         boolean enable = NyaConfig.INSTANCE.getEnableQuickSchedule().Bool();
         if (listAdapter == null) {
@@ -958,44 +770,6 @@ public class NekoGeneralSettingsActivity extends BaseNekoXSettingsActivity {
     private boolean shouldShowPersian() {
         Locale locale = LocaleController.getInstance().getCurrentLocale();
         return locale != null && locale.getLanguage().equals("fa");
-    }
-
-    private boolean isCentered() {
-        return NyaConfig.INSTANCE.getCenterActionBarTitle().Bool() && NyaConfig.INSTANCE.getCenterActionBarTitleType().Int() != 3;
-    }
-
-    private void animateActionBarUpdate(BaseNekoXSettingsActivity fragment) {
-        boolean centered = isCentered();
-        ActionBar actionBar = fragment.getActionBar();
-        if (wasCentered == centered) {
-            return;
-        }
-        if (actionBar != null) {
-            SimpleTextView titleTextView = actionBar.getTitleTextView();
-            if (centeredMeasure == -1) {
-                centeredMeasure = actionBar.getMeasuredWidth() / 2f - titleTextView.getTextWidth() / 2f - dp((AndroidUtilities.isTablet() ? 80 : 72));
-            }
-            titleTextView.animate().translationX(centeredMeasure * (centered ? 1 : 0) - (wasCenteredAtBeginning ? Math.abs(centeredMeasure) : 0)).setDuration(150).setListener(new AnimatorListenerAdapter() {
-                @Override
-                public void onAnimationEnd(Animator animation) {
-                    super.onAnimationEnd(animation);
-                    wasCentered = centered;
-                    reloadUI(0);
-                    LaunchActivity.makeRipple(centered ? (actionBar.getMeasuredWidth() / 2f) : 0, 0, centered ? 1.3f : 0.1f);
-                }
-            }).start();
-        } else {
-            reloadUI(INavigationLayout.REBUILD_FLAG_REBUILD_LAST);
-        }
-    }
-
-    private void reloadUI(int flags) {
-        RecyclerView.LayoutManager layoutManager = listView.getLayoutManager();
-        if (layoutManager != null) {
-            recyclerViewState = layoutManager.onSaveInstanceState();
-            parentLayout.rebuildFragments(flags);
-            layoutManager.onRestoreInstanceState(recyclerViewState);
-        }
     }
 
     private String formatCustomSavePathDetail(String rawValue) {

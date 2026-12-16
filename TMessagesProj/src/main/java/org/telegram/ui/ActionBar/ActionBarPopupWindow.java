@@ -29,12 +29,15 @@ import android.graphics.Rect;
 import android.graphics.RectF;
 import android.graphics.drawable.Drawable;
 import android.view.Gravity;
+import android.view.HapticFeedbackConstants;
 import android.view.KeyEvent;
 import android.view.MotionEvent;
 import android.view.View;
+import android.view.ViewConfiguration;
 import android.view.ViewGroup;
 import android.view.ViewTreeObserver;
 import android.view.WindowManager;
+import android.os.SystemClock;
 import android.view.animation.DecelerateInterpolator;
 import android.widget.FrameLayout;
 import android.widget.LinearLayout;
@@ -53,6 +56,10 @@ import org.telegram.messenger.UserConfig;
 import org.telegram.messenger.utils.ViewOutlineProviderImpl;
 import org.telegram.ui.Components.LayoutHelper;
 import org.telegram.ui.Components.PopupSwipeBackLayout;
+
+import top.nkbe.niagram.config.NyaConfig;
+import top.nkbe.niagram.helpers.GlassConfigHelper;
+import top.nkbe.niagram.helpers.PopupSlideSelectHelper;
 
 import java.lang.reflect.Field;
 import java.lang.reflect.Method;
@@ -141,6 +148,32 @@ public class ActionBarPopupWindow extends PopupWindow {
         public int subtractBackgroundHeight;
         Rect rect;
 
+        private final int slideTouchSlop;
+        private boolean slideArmed;
+        private boolean slideDragging;
+        private boolean slideScrollable;
+        private float slideDownX;
+        private float slideDownY;
+        private float slideLastX;
+        private float slideLastY;
+        private ActionBarMenuSubItem slideHoveredItem;
+        private final int[] slideSelfLoc = new int[2];
+        private final int[] slideChildLoc = new int[2];
+        private final Runnable slideHoldRunnable = () -> {
+            if (!slideArmed || slideDragging || !isAttachedToWindow()) {
+                return;
+            }
+            slideDragging = true;
+            long now = SystemClock.uptimeMillis();
+            MotionEvent cancelEvent = MotionEvent.obtain(now, now, MotionEvent.ACTION_CANCEL, slideLastX, slideLastY, 0);
+            try {
+                super.dispatchTouchEvent(cancelEvent);
+            } finally {
+                cancelEvent.recycle();
+            }
+            updateSlideHoveredItem(slideLastX, slideLastY);
+        };
+
         public Rect getPadding() {
             return bgPaddings;
         }
@@ -159,7 +192,8 @@ public class ActionBarPopupWindow extends PopupWindow {
 
         public ActionBarPopupWindowLayout(Context context, int resId, Theme.ResourcesProvider resourcesProvider, int flags) {
             super(context);
-            this.resourcesProvider = resourcesProvider;
+            this.resourcesProvider = resourcesProvider = Theme.getWindowsProvider(resourcesProvider);
+            this.slideTouchSlop = ViewConfiguration.get(context).getScaledTouchSlop();
 
             if (resId != 0) {
                 backgroundDrawable = getResources().getDrawable(resId).mutate();
@@ -593,6 +627,54 @@ public class ActionBarPopupWindow extends PopupWindow {
             return linearLayout.getChildCount();
         }
 
+        /**
+         * The rows of a glass menu go to the top and bottom edges of its shape with an inset there: the first and last
+         * rows grow by it (padded by it, their content stays), so their ripples reach the edges; an edge that is not a
+         * row is padded instead. The same on the nested pages; 0 takes it off.
+         */
+        public void setEdgeRowsInset(int inset) {
+            View first = null, last = null;
+            for (int a = 0, N = linearLayout.getChildCount(); a < N; a++) {
+                final View child = linearLayout.getChildAt(a);
+                if (child instanceof ActionBarMenuSubItem) {
+                    ((ActionBarMenuSubItem) child).setEdgeInsets(0, 0);
+                }
+                if (child.getVisibility() != GONE) {
+                    if (first == null) {
+                        first = child;
+                    }
+                    last = child;
+                }
+            }
+            int paddingTop = 0, paddingBottom = 0;
+            if (inset > 0 && first != null) {
+                final int top = first instanceof ActionBarMenuSubItem ? inset : 0;
+                final int bottom = last instanceof ActionBarMenuSubItem ? inset : 0;
+                paddingTop = inset - top;
+                paddingBottom = inset - bottom;
+                if (first == last) {
+                    if (top > 0 || bottom > 0) {
+                        ((ActionBarMenuSubItem) first).setEdgeInsets(top, bottom);
+                    }
+                } else {
+                    if (top > 0) {
+                        ((ActionBarMenuSubItem) first).setEdgeInsets(top, 0);
+                    }
+                    if (bottom > 0) {
+                        ((ActionBarMenuSubItem) last).setEdgeInsets(0, bottom);
+                    }
+                }
+            }
+            linearLayout.setPadding(linearLayout.getPaddingLeft(), paddingTop, linearLayout.getPaddingRight(), paddingBottom);
+            if (swipeBackLayout != null) {
+                for (int i = 1; i < swipeBackLayout.getChildCount(); i++) {
+                    if (swipeBackLayout.getChildAt(i) instanceof ActionBarPopupWindowLayout) {
+                        ((ActionBarPopupWindowLayout) swipeBackLayout.getChildAt(i)).setEdgeRowsInset(inset);
+                    }
+                }
+            }
+        }
+
         public View getItemAt(int index) {
             return linearLayout.getChildAt(index);
         }
@@ -680,6 +762,197 @@ public class ActionBarPopupWindow extends PopupWindow {
             this.reactionsEnterProgress = transitionEnterProgress;
             invalidate();
         }
+
+        private View getActiveSlideSearchRoot() {
+            if (swipeBackLayout != null && swipeBackLayout.isForegroundOpen()) {
+                for (int i = 1; i < swipeBackLayout.getChildCount(); i++) {
+                    View child = swipeBackLayout.getChildAt(i);
+                    if (child != null && child.getVisibility() == VISIBLE) {
+                        return child;
+                    }
+                }
+            }
+            if (scrollView != null && scrollView.getVisibility() == VISIBLE) {
+                return scrollView;
+            }
+            return linearLayout;
+        }
+
+        private ScrollView findScrollViewInTree(View view) {
+            if (view instanceof ScrollView) {
+                return (ScrollView) view;
+            }
+            if (view instanceof ViewGroup group) {
+                for (int i = 0; i < group.getChildCount(); i++) {
+                    ScrollView found = findScrollViewInTree(group.getChildAt(i));
+                    if (found != null) {
+                        return found;
+                    }
+                }
+            }
+            return null;
+        }
+
+        private boolean isPopupScrollable() {
+            View root = getActiveSlideSearchRoot();
+            ScrollView sv = findScrollViewInTree(root);
+            if (sv == null) {
+                sv = scrollView;
+            }
+            return sv != null && (sv.canScrollVertically(1) || sv.canScrollVertically(-1));
+        }
+
+        private ActionBarMenuSubItem findSlideMenuItem(float localX, float localY) {
+            View root = getActiveSlideSearchRoot();
+            if (root == null) {
+                return null;
+            }
+            getLocationInWindow(slideSelfLoc);
+            float windowX = slideSelfLoc[0] + localX;
+            float windowY = slideSelfLoc[1] + localY;
+            return findSlideMenuItemInTree(root, windowX, windowY);
+        }
+
+        private ActionBarMenuSubItem findSlideMenuItemInTree(View view, float windowX, float windowY) {
+            if (view == null || view.getVisibility() != VISIBLE) {
+                return null;
+            }
+            view.getLocationInWindow(slideChildLoc);
+            int w = view.getWidth();
+            int h = view.getHeight();
+            if (w <= 0 || h <= 0) {
+                return null;
+            }
+            boolean inside = windowX >= slideChildLoc[0] && windowX <= slideChildLoc[0] + w
+                    && windowY >= slideChildLoc[1] && windowY <= slideChildLoc[1] + h;
+            if (view instanceof ActionBarMenuSubItem subItem) {
+                if (inside && subItem.isEnabled() && subItem.isClickable()) {
+                    return subItem;
+                }
+                return null;
+            }
+            if (view instanceof ScrollView && !inside) {
+                return null;
+            }
+            if (view instanceof ViewGroup group) {
+                for (int i = group.getChildCount() - 1; i >= 0; i--) {
+                    ActionBarMenuSubItem found = findSlideMenuItemInTree(group.getChildAt(i), windowX, windowY);
+                    if (found != null) {
+                        return found;
+                    }
+                }
+            }
+            return null;
+        }
+
+        private void updateSlideHoveredItem(float x, float y) {
+            ActionBarMenuSubItem target = findSlideMenuItem(x, y);
+            if (target != slideHoveredItem) {
+                if (slideHoveredItem != null) {
+                    slideHoveredItem.setPressed(false);
+                    slideHoveredItem.setSelected(false);
+                }
+                slideHoveredItem = target;
+                if (target != null) {
+                    target.setPressed(true);
+                    target.setSelected(true);
+                    target.getLocationInWindow(slideChildLoc);
+                    getLocationInWindow(slideSelfLoc);
+                    target.drawableHotspotChanged(
+                            (slideSelfLoc[0] + x) - slideChildLoc[0],
+                            (slideSelfLoc[1] + y) - slideChildLoc[1]);
+                    if (!NyaConfig.disableVibration.Bool()) {
+                        performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK);
+                    }
+                }
+            } else if (target != null) {
+                target.getLocationInWindow(slideChildLoc);
+                getLocationInWindow(slideSelfLoc);
+                target.drawableHotspotChanged(
+                        (slideSelfLoc[0] + x) - slideChildLoc[0],
+                        (slideSelfLoc[1] + y) - slideChildLoc[1]);
+            }
+        }
+
+        private void resetSlideSelect(boolean clearHighlight) {
+            removeCallbacks(slideHoldRunnable);
+            slideArmed = false;
+            slideDragging = false;
+            if (clearHighlight && slideHoveredItem != null) {
+                slideHoveredItem.setPressed(false);
+                slideHoveredItem.setSelected(false);
+                slideHoveredItem = null;
+            }
+        }
+
+        @Override
+        public boolean dispatchTouchEvent(MotionEvent ev) {
+            if (!GlassConfigHelper.isMenuSlideSelectEnabled()) {
+                return super.dispatchTouchEvent(ev);
+            }
+            int action = ev.getActionMasked();
+            if (action == MotionEvent.ACTION_DOWN) {
+                resetSlideSelect(true);
+                slideDownX = ev.getX();
+                slideDownY = ev.getY();
+                slideLastX = slideDownX;
+                slideLastY = slideDownY;
+                if (findSlideMenuItem(slideDownX, slideDownY) != null) {
+                    slideArmed = true;
+                    slideScrollable = isPopupScrollable();
+                    if (slideScrollable) {
+                        postDelayed(slideHoldRunnable, PopupSlideSelectHelper.SCROLLABLE_HOLD_DELAY_MS);
+                    }
+                }
+                return super.dispatchTouchEvent(ev);
+            } else if (action == MotionEvent.ACTION_MOVE) {
+                slideLastX = ev.getX();
+                slideLastY = ev.getY();
+                float dx = slideLastX - slideDownX;
+                float dy = slideLastY - slideDownY;
+                if (slideArmed && !slideDragging) {
+                    if (PopupSlideSelectHelper.shouldStartImmediateSlide(slideScrollable, dx, dy, slideTouchSlop)) {
+                        slideDragging = true;
+                        long now = SystemClock.uptimeMillis();
+                        MotionEvent cancelEvent = MotionEvent.obtain(now, now, MotionEvent.ACTION_CANCEL, slideLastX, slideLastY, 0);
+                        try {
+                            super.dispatchTouchEvent(cancelEvent);
+                        } finally {
+                            cancelEvent.recycle();
+                        }
+                        updateSlideHoveredItem(slideLastX, slideLastY);
+                        return true;
+                    } else if (slideScrollable && PopupSlideSelectHelper.shouldCancelPendingHold(dx, dy, slideTouchSlop)) {
+                        removeCallbacks(slideHoldRunnable);
+                        slideArmed = false;
+                    }
+                }
+                if (slideDragging) {
+                    updateSlideHoveredItem(slideLastX, slideLastY);
+                    return true;
+                }
+                return super.dispatchTouchEvent(ev);
+            } else if (action == MotionEvent.ACTION_UP || action == MotionEvent.ACTION_CANCEL) {
+                removeCallbacks(slideHoldRunnable);
+                slideArmed = false;
+                if (slideDragging) {
+                    ActionBarMenuSubItem toClick = action == MotionEvent.ACTION_UP ? slideHoveredItem : null;
+                    resetSlideSelect(true);
+                    if (toClick != null && toClick.isEnabled() && toClick.isClickable()) {
+                        toClick.performClick();
+                    }
+                    return true;
+                }
+                return super.dispatchTouchEvent(ev);
+            }
+            return super.dispatchTouchEvent(ev);
+        }
+
+        @Override
+        protected void onDetachedFromWindow() {
+            resetSlideSelect(true);
+            super.onDetachedFromWindow();
+        }
     }
 
     public ActionBarPopupWindow() {
@@ -714,6 +987,19 @@ public class ActionBarPopupWindow extends PopupWindow {
 
     public void setAnimationEnabled(boolean value) {
         animationEnabled = value;
+    }
+
+    // [NEWS-PREVIEW] kept, so another interceptor can run before it (PopupWindow has no getter)
+    private View.OnTouchListener touchInterceptor;
+
+    @Override
+    public void setTouchInterceptor(View.OnTouchListener l) {
+        touchInterceptor = l;
+        super.setTouchInterceptor(l);
+    }
+
+    public View.OnTouchListener getTouchInterceptor() {
+        return touchInterceptor;
     }
 
     @SuppressWarnings("PrivateAPI")
