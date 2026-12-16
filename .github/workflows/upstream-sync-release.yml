@@ -1,8 +1,7 @@
 name: Upstream Sync & Release
 
 on:
-  schedule:
-    - cron: '0 */6 * * *'
+  # Auto-build (cron 6 jam) dimatikan; jalankan manual lewat Actions > Run workflow.
   workflow_dispatch:
     inputs:
       force_build:
