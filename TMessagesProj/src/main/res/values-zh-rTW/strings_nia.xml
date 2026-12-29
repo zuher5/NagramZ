@@ -49,8 +49,9 @@
     <string name="DoActionsInCommonGroups">套用至共同群組</string>
     <string name="ShowFullAbout">總是展開聊天簡介</string>
     <string name="ShowGroupMemberJoinDate">群組成員顯示入群時間</string>
-    <string name="ShowGroupMemberJoinDateNotice">在群組成員功能表與個人資料頁中顯示成員加入群組的時間。</string>
+    <string name="ShowGroupMemberJoinDateNotice">在群組成員功能表與個人資料頁中顯示成員加入群組的時間，並在群組與頻道資料頁顯示自己的加入時間。</string>
     <string name="GroupMemberJoinDate">入群時間</string>
+    <string name="ChannelJoinDate">加入時間</string>
     <string name="AutoReactionDetect">偵測自動反應用戶端</string>
     <string name="AutoReactionDetectNotice">記錄群組成員對訊息做出反應的速度，並標記極速或連續秒回反應的成員。所有資料只保存在本機，不會回報任何內容。</string>
     <string name="AutoReactionSuspected">疑似自動反應（%1$s）</string>
@@ -186,7 +187,7 @@
     <string name="AllowScreenCapture">允許螢幕截圖 / 錄影</string>
     <string name="AllowScreenCaptureNotice">解除 FLAG_SECURE 限制，讓秘密聊天、閱後即焚媒體與密碼鎖畫面等任何地方都能截圖與錄影。</string>
     <string name="AllowCopyProtectedContent">允許複製受保護內容</string>
-    <string name="AllowCopyProtectedContentNotice">解除頻道與群組「禁止儲存內容 (noforwards)」的限制，允許複製文字、儲存相片與影片，以及復讀訊息。</string>
+    <string name="AllowCopyProtectedContentNotice">解除頻道與群組「禁止儲存內容 (noforwards)」的限制，允許複製文字、儲存相片、影片與檔案，以及復讀訊息。</string>
     <string name="SaveTTLMedia">儲存閱後即焚媒體</string>
     <string name="SaveTTLMediaNotice">不受限制地儲存、分享與檢視閱後即焚的相片和影片，避免其自動銷毀。</string>
     <string name="CompactChatInput">緊湊模式</string>
@@ -563,6 +564,8 @@
     <string name="MainTabsSwitches">底欄開關</string>
     <string name="MainTabsChatsCannotHide">對話標籤頁無法隱藏</string>
     <string name="MainTabsShowTitles">顯示標籤文字</string>
+    <string name="MainTabsShowSearch">底欄顯示搜尋按鈕</string>
+    <string name="MainTabsShowSearchNotice">在底欄旁顯示獨立的浮動搜尋按鈕，並隱藏主頁頂部搜尋圖示。</string>
     <string name="MainTabsButtonWidth">底欄按鈕寬度</string>
     <string name="MainTabsAlignment">對齊</string>
     <string name="MainTabsAlignCenter">置中</string>
@@ -1025,4 +1028,16 @@
     <string name="RegistrationDateApproximately">大約 %1$s</string>
     <string name="RegistrationDateRange">大約 %1$s-%2$s</string>
     <string name="RegistrationDateNotLaterThan">不晚於 %1$s</string>
+    <string name="ChatCreationDateExact">建立於 %1$s</string>
+    <string name="ChatCreationDateMigrated">升級於 %1$s</string>
+    <string name="ChatCreationDateEarliestVisible">最早可見訊息 %1$s</string>
+    <string name="VoipShareScreenTitle">分享螢幕</string>
+    <string name="VoipShareScreenAudio">同時分享裝置音訊</string>
+    <string name="VoipShareScreenAudioInfo">影片、音樂及其他應用程式播放的聲音將隨螢幕畫面一起傳送至通話中。部分應用程式不允許分享其音訊。</string>
+    <string name="PermissionLocalNetworkProxy">在 Android 17 及以上系統中連線至區域網路代理需要開啟 **鄰近裝置**（本地網路）權限，請前往系統設定授予權限。</string>
+    <string name="UseProxyVless">VLESS</string>
+    <string name="UseProxyVlessUuid">UUID</string>
+    <string name="UseProxyVlessParams">參數（選填，如 type=ws&amp;security=tls&amp;path=/ws）</string>
+    <string name="UseProxyVlessRemark">備註</string>
+    <string name="UseProxyVlessInfo">支援基礎 VLESS（TCP / WS / HTTPUpgrade，搭配 TLS 或無加密）。複製 vless:// 連結即可於此一鍵貼上填入。暫不支援 REALITY 與 Vision。</string>
 </resources>
